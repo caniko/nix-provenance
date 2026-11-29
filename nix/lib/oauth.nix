@@ -387,10 +387,46 @@
     then "wss://${lib.removePrefix "https://" httpBaseUrl}"
     else "ws://${lib.removePrefix "http://" httpBaseUrl}";
 
+  isCanonicalT3BearerHttpUrl = value:
+    isSafeT3OriginUrl ["http://" "https://"] value
+    && lib.hasSuffix "/" value
+    && (let
+      isHttps = lib.hasPrefix "https://" value;
+      scheme =
+        if isHttps
+        then "https://"
+        else "http://";
+      authority = lib.removeSuffix "/" (lib.removePrefix scheme value);
+      portStr =
+        if lib.hasPrefix "[" authority
+        then let
+          tail = builtins.elemAt (lib.splitString "]" (lib.removePrefix "[" authority)) 1;
+        in
+          if tail == ""
+          then null
+          else lib.removePrefix ":" tail
+        else let
+          parts = lib.splitString ":" authority;
+        in
+          if builtins.length parts == 1
+          then null
+          else builtins.elemAt parts 1;
+    in
+      authority
+      == lib.toLower authority
+      && (
+        portStr
+        == null
+        || (
+          !(lib.hasPrefix "0" portStr)
+          && !(isHttps && portStr == "443")
+          && !(!isHttps && portStr == "80")
+        )
+      ));
+
   isMatchingT3BearerUrls = httpBaseUrl: wsBaseUrl:
-    isSafeT3OriginUrl ["http://" "https://"] httpBaseUrl
+    isCanonicalT3BearerHttpUrl httpBaseUrl
     && isSafeT3OriginUrl ["ws://" "wss://"] wsBaseUrl
-    && lib.hasSuffix "/" httpBaseUrl
     && wsBaseUrl == expectedT3WsBaseUrl httpBaseUrl;
 
   mkT3EnrollmentManifest = {

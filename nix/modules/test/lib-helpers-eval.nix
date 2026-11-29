@@ -1398,6 +1398,54 @@ in
       {
         environmentId = "env_atlas";
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://Atlas.example.ts.net/";
+          wsBaseUrl = "wss://Atlas.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net:443/";
+          wsBaseUrl = "wss://atlas.example.ts.net:443/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net:8443/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net:08443/";
+          wsBaseUrl = "wss://atlas.example.ts.net:08443/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = ["https://user:secret@atlas.example.ts.net"];
       }
     ];
