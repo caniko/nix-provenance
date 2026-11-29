@@ -88,6 +88,20 @@
     };
     systemd.services.stalwart.serviceConfig.LoadCredentialEncrypted = ["internal_oauth_key:/run/credstore.encrypted/unrelated"];
   };
+  collidingPaddedEncryptedCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+    systemd.services.stalwart.serviceConfig.LoadCredentialEncrypted = [" internal_oauth_key:/run/credstore.encrypted/unrelated"];
+  };
+  resetEncryptedCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+    systemd.services.stalwart.serviceConfig.LoadCredentialEncrypted = ["" "unrelated:/run/credstore.encrypted/unrelated"];
+  };
   disabledProvision = evaluate {
     services.stalwart016 = {
       provision.enable = false;
@@ -110,6 +124,8 @@ in
   assert failed collidingPgCred != [];
   assert failed collidingMergedCred != [];
   assert failed collidingEncryptedCred != [];
+  assert failed collidingPaddedEncryptedCred != [];
+  assert failed resetEncryptedCred != [];
   assert failed disabledProvision != [];
   assert builtins.elem "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key" loadCredentials;
     pkgs.runCommand "stalwart016-oidc-eval" {nativeBuildInputs = [pkgs.jq];} ''
@@ -138,6 +154,9 @@ in
         }
       }' ${plan} > /dev/null
 
-      ! grep -Fq '/run/agenix/stalwart-internal-oauth-key' ${plan}
+      if grep -Fq '/run/agenix/stalwart-internal-oauth-key' ${plan}; then
+        echo "stalwart016: raw runtime oauth key path leaked into apply.ndjson" >&2
+        exit 1
+      fi
       touch "$out"
     ''

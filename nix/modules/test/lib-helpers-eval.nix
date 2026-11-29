@@ -45,6 +45,14 @@
       ExecStart = "/bin/plain";
       User = "alice";
     };
+    "plain-priv-bang".serviceConfig = {
+      ExecStart = "!/bin/plain";
+      User = "alice";
+    };
+    "plain-priv-plus".serviceConfig = {
+      ExecStart = "+/bin/plain";
+      User = "alice";
+    };
     "plain-root".serviceConfig.ExecStart = "/bin/plain";
     "percent@bob".serviceConfig = {
       ExecStart = "/bin/percent";
@@ -277,6 +285,16 @@ in
     unit = "plain-alice";
     user = "alice";
   };
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "plain-priv-bang";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "plain-priv-plus";
+    user = "alice";
+  });
   assert !(creds.isInstanceOwned {
     services = mockServices;
     unit = "plain-root";

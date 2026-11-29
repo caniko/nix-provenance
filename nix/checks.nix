@@ -970,7 +970,10 @@ in
           test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
           grep -Fq 'file: $CREDENTIALS_DIRECTORY/mailer-password' ${configYaml}
           grep -Fq 'username: noreply@example.com' ${configYaml}
-          ! grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}
+          if grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}; then
+            echo "vikunja: raw runtime password path leaked into config.yaml" >&2
+            exit 1
+          fi
           pre=${builtins.head vikunjaSvc.serviceConfig.ExecStartPre}
           mkdir -p "$TMPDIR/creds"
           printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"

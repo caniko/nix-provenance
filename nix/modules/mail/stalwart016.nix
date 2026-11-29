@@ -196,18 +196,25 @@
     then value
     else [value];
 
-  credentialIdOf = entry: builtins.head (lib.splitString ":" entry);
+  trim = lib.strings.trim;
+  credentialIdOf = entry: trim (builtins.head (lib.splitString ":" (trim entry)));
   stalwartServiceCfg = config.systemd.services.stalwart.serviceConfig;
-  effectiveLoadCredentials = asList (stalwartServiceCfg.LoadCredential or []);
-  effectiveOtherCredentialIds =
-    map credentialIdOf (
-      asList (stalwartServiceCfg.LoadCredentialEncrypted or [])
-      ++ asList (stalwartServiceCfg.SetCredential or [])
-      ++ asList (stalwartServiceCfg.SetCredentialEncrypted or [])
-    )
-    ++ asList (stalwartServiceCfg.ImportCredential or []);
+  effectiveLoadCredentials = map trim (asList (stalwartServiceCfg.LoadCredential or []));
+  effectiveLoadEncrypted = map trim (asList (stalwartServiceCfg.LoadCredentialEncrypted or []));
+  effectiveSetCredentials = map trim (
+    asList (stalwartServiceCfg.SetCredential or [])
+    ++ asList (stalwartServiceCfg.SetCredentialEncrypted or [])
+  );
+  effectiveImportCredentials = map trim (asList (stalwartServiceCfg.ImportCredential or []));
+  hasLoadCredentialReset =
+    builtins.elem "" effectiveLoadCredentials || builtins.elem "" effectiveLoadEncrypted;
+  collidingCredentialEntries = builtins.filter (entry: entry != "" && credentialIdOf entry == oidcProv.encryptionKeyCredential) (
+    effectiveLoadEncrypted ++ effectiveSetCredentials
+  );
+  collidingImport =
+    lib.any (pat: pat == oidcProv.encryptionKeyCredential || lib.hasInfix "*" pat || lib.hasInfix "?" pat || lib.hasInfix "[" pat) effectiveImportCredentials;
   oidcEncryptionKeyEntries =
-    builtins.filter (entry: credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
+    builtins.filter (entry: entry != "" && credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
   expectedOidcEncryptionKeyEntry = "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
 
   loadCredentials =
@@ -752,9 +759,11 @@ in {
         assertion =
           !(oidcProv.enable && oidcProv.encryptionKeyFile != null)
           || (creds.isSafeName oidcProv.encryptionKeyCredential
+            && !hasLoadCredentialReset
             && oidcEncryptionKeyEntries == [expectedOidcEncryptionKeyEntry]
-            && !(builtins.elem oidcProv.encryptionKeyCredential effectiveOtherCredentialIds));
-        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name uniquely bound by LoadCredential without colliding with LoadCredentialEncrypted, SetCredential, SetCredentialEncrypted, or ImportCredential on stalwart.service.";
+            && collidingCredentialEntries == []
+            && !collidingImport);
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name uniquely bound by LoadCredential without resets or collisions in LoadCredentialEncrypted, SetCredential, SetCredentialEncrypted, or ImportCredential on stalwart.service.";
       }
     ];
 
