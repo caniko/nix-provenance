@@ -950,38 +950,26 @@ in
 
     vikunja-module-eval = let
       oidcSvc = vikunjaEval.config.systemd.services.vikunja-oidc-env;
-      mailerSvc = vikunjaEval.config.systemd.services.vikunja-mailer-env;
       vikunjaSvc = vikunjaEval.config.systemd.services.vikunja;
+      configYaml = vikunjaEval.config.environment.etc."vikunja/config.yaml".source;
       failed = c: lib.filter (m: lib.hasPrefix "services.vikunja.mailer" m) (map (a: a.message) (lib.filter (a: !a.assertion) c.assertions));
       ext = m: vikunjaEval.extendModules {modules = [m];};
       storePassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce "/nix/store/x-smtp-pw";};
       missingPassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce null;};
       badUsername = ext {services.vikunja.mailer.username = lib.mkForce "bad\nuser";};
-      mailerScript = pkgs.writeShellScript "vikunja-mailer-env-test" (
-        builtins.replaceStrings ["/run/vikunja-mailer/env"] ["$TEST_OUT_ENV"] mailerSvc.script
-      );
     in
       assert failed vikunjaEval.config == [];
       assert failed storePassword.config != [];
       assert failed missingPassword.config != [];
       assert failed badUsername.config != [];
-      assert builtins.elem "/run/vikunja-mailer/env" vikunjaEval.config.services.vikunja.environmentFiles;
-      assert vikunjaEval.config.services.vikunja.mailer.environmentFile == "/run/vikunja-mailer/env";
-      assert builtins.elem "vikunja-mailer-env.service" vikunjaSvc.after;
-      assert builtins.elem "vikunja-mailer-env.service" vikunjaSvc.requires;
-      assert mailerSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
-        runCommand "vikunja-module-eval" {nativeBuildInputs = [pkgs.coreutils];} ''
+      assert !(vikunjaEval.config.systemd.services ? vikunja-mailer-env);
+      assert !(builtins.elem "/run/vikunja-mailer/env" vikunjaSvc.serviceConfig.EnvironmentFile);
+      assert vikunjaSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
+        runCommand "vikunja-module-eval" {} ''
           test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
-          # Script reads only from $CREDENTIALS_DIRECTORY, never the raw agenix path.
-          ! grep -Fq '/run/agenix/vikunja-smtp-password' ${mailerScript}
-          mkdir -p "$TMPDIR/creds" "$TMPDIR/out"
-          printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
-          CREDENTIALS_DIRECTORY="$TMPDIR/creds" TEST_OUT_ENV="$TMPDIR/out/env" ${mailerScript}
-          grep -Fxq 'VIKUNJA_MAILER_USERNAME=noreply@example.com' "$TMPDIR/out/env"
-          grep -Fxq 'VIKUNJA_MAILER_PASSWORD=smtp-secret-value' "$TMPDIR/out/env"
-          # Empty password file must fail closed.
-          printf '\n' > "$TMPDIR/creds/mailer-password"
-          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" TEST_OUT_ENV="$TMPDIR/out/env" ${mailerScript}
+          grep -Fq 'file: $CREDENTIALS_DIRECTORY/mailer-password' ${configYaml}
+          grep -Fq 'username: noreply@example.com' ${configYaml}
+          ! grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}
           touch $out
         '';
 
@@ -1657,13 +1645,50 @@ in
           touch $out
         '';
 
-    # The Immich patch must still apply cleanly against pkgs.immich.src.
-    immich-patch-applies = runCommand "immich-patch-applies" {nativeBuildInputs = [pkgs.patch];} ''
-      cp -R ${pkgs.immich.src} source
-      chmod -R u+w source
-      patch -d source -p1 --dry-run < ${immichPatch}
-      touch $out
-    '';
+    # Both Immich provision-token patches must apply cleanly with zero fuzz:
+    # legacy (< 3.3.0) against pkgs.immich.src and ESM (>= 3.3.0) against
+    # pinned upstream Immich v3.3.0 files.
+    immich-patch-applies = let
+      immich33Rev = "e3b165609135365302e40a43d94967fdbb2e6888";
+      immich33Files = {
+        "server/src/commands/index.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/commands/index.ts";
+          hash = "sha256-IM4IzLoBwcPv1wcW/L4rWpfZOqM47cE+Jgz4KhTTDac=";
+        };
+        "server/src/dtos/user.dto.spec.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/dtos/user.dto.spec.ts";
+          hash = "sha256-T8l2m1aPzpN5IXgGA3HvzVHlBBfhk9vicwV6FueYRug=";
+        };
+        "server/src/dtos/user.dto.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/dtos/user.dto.ts";
+          hash = "sha256-de+IHeY/j/rZsiAmHqA24QFq1mqRwauLPacGN+hGPe8=";
+        };
+        "server/src/services/cli.service.spec.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/services/cli.service.spec.ts";
+          hash = "sha256-5rFZ7sIOhzd6eXxggyH9xdDjMhSc/FIs8hZtE26Vmb4=";
+        };
+        "server/src/services/cli.service.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/services/cli.service.ts";
+          hash = "sha256-WYGDKyA+mftHecylTAhrZ/IRh8evStl2LInwS8EdBFE=";
+        };
+      };
+      immich33Patch = self.lib.immich.provisionTokenPatchFor "3.3.0";
+    in
+      runCommand "immich-patch-applies" {nativeBuildInputs = [pkgs.patch];} ''
+        cp -R ${pkgs.immich.src} source
+        chmod -R u+w source
+        patch --fuzz=0 --batch -d source -p1 --dry-run < ${immichPatch}
+
+        mkdir -p source-3.3
+        ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rel: file: ''
+            mkdir -p "source-3.3/$(dirname ${lib.escapeShellArg rel})"
+            cp ${file} "source-3.3/${rel}"
+            chmod u+w "source-3.3/${rel}"
+          '')
+          immich33Files)}
+        patch --fuzz=0 --batch -d source-3.3 -p1 --dry-run < ${immich33Patch}
+        touch $out
+      '';
 
     # Structural guard: reqwest TLS features stay per-crate (never unioned), and
     # reqwest is never hoisted into [workspace.dependencies]. This is the cheap,

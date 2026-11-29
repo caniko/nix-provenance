@@ -1,13 +1,15 @@
 {lib}: let
   provisionTokenPatch = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token.patch;
   provisionTokenPatches = {
-    v3_1 = provisionTokenPatch;
-    v3_2 = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token-3.2.patch;
+    legacy = provisionTokenPatch;
+    esm = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token-3.3.patch;
   };
+  # Immich 3.3.0 switched server imports to NodeNext `.js` specifiers;
+  # 3.1.x and 3.2.x keep extensionless imports.
   provisionTokenPatchFor = version:
-    if lib.versionAtLeast version "3.2.0"
-    then provisionTokenPatches.v3_2
-    else provisionTokenPatches.v3_1;
+    if lib.versionAtLeast version "3.3.0"
+    then provisionTokenPatches.esm
+    else provisionTokenPatches.legacy;
 in {
   inherit provisionTokenPatch provisionTokenPatches provisionTokenPatchFor;
 

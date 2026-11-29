@@ -9,7 +9,6 @@
   mailerCfg = config.services.vikunja.mailer;
   creds = self.lib.credentials;
   envFile = "/run/vikunja-oidc/env";
-  mailerEnvFile = "/run/vikunja-mailer/env";
 in {
   # Vikunja OIDC is config-only: Vikunja self-registers/link users through
   # OIDC, while team membership is managed out-of-band by vikunja-provision.
@@ -73,26 +72,19 @@ in {
   };
 
   options.services.vikunja.mailer = {
-    enable = mkEnableOption "declarative Vikunja SMTP credential rendering";
+    enable = mkEnableOption "declarative Vikunja SMTP credential loading";
 
     username = mkOption {
       type = types.nullOr types.str;
       default = null;
       example = "noreply@example.com";
-      description = "Optional SMTP username rendered as VIKUNJA_MAILER_USERNAME in the runtime env file.";
+      description = "Optional SMTP username written to services.vikunja.settings.mailer.username.";
     };
 
     passwordFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Literal absolute runtime path to the SMTP password file (never a Nix store path), loaded via systemd LoadCredential.";
-    };
-
-    environmentFile = mkOption {
-      type = types.str;
-      default = mailerEnvFile;
-      readOnly = true;
-      description = "Runtime environment file rendered by vikunja-mailer-env.service and added to services.vikunja.environmentFiles.";
+      description = "Literal absolute runtime path to the SMTP password file (never a Nix store path), loaded via systemd LoadCredential on vikunja.service and read directly by Vikunja via mailer.password.file.";
     };
   };
 
@@ -169,44 +161,17 @@ in {
         }
       ];
 
-      services.vikunja.environmentFiles = [mailerEnvFile];
-
-      systemd.services.vikunja-mailer-env = {
-        description = "Render Vikunja SMTP credentials";
-        before = ["vikunja.service"];
-        path = [pkgs.coreutils];
-        script = ''
-          set -eu
-          umask 077
-
-          env_file=${mailerEnvFile}
-          tmp_file="$env_file.tmp"
-          password="$(tr -d '\r\n' < "$CREDENTIALS_DIRECTORY/mailer-password")"
-          [ -n "$password" ] || { echo "vikunja-mailer-env: empty SMTP password file" >&2; exit 1; }
-
-          {
-            ${lib.optionalString (mailerCfg.username != null) ''
-            printf 'VIKUNJA_MAILER_USERNAME=%s\n' ${lib.escapeShellArg mailerCfg.username}
-          ''}
-            printf 'VIKUNJA_MAILER_PASSWORD=%s\n' "$password"
-          } > "$tmp_file"
-
-          mv "$tmp_file" "$env_file"
-        '';
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          RuntimeDirectory = "vikunja-mailer";
-          RuntimeDirectoryMode = "0700";
-          UMask = "0077";
-          LoadCredential = ["mailer-password:${mailerCfg.passwordFile}"];
+      services.vikunja.settings.mailer =
+        {
+          password.file = "$CREDENTIALS_DIRECTORY/mailer-password";
+        }
+        // lib.optionalAttrs (mailerCfg.username != null) {
+          inherit (mailerCfg) username;
         };
-      };
 
-      systemd.services.vikunja = {
-        after = ["vikunja-mailer-env.service"];
-        requires = ["vikunja-mailer-env.service"];
-      };
+      systemd.services.vikunja.serviceConfig.LoadCredential = [
+        "mailer-password:${mailerCfg.passwordFile}"
+      ];
     })
   ];
 }

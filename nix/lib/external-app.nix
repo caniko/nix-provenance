@@ -6,9 +6,21 @@
   adapter,
 }: let
   defaultScopes = ["openid" "profile" "email" "groups"];
+  validBackends = ["rauthy" "kanidm"];
 
   enabledApps = apps:
     lib.filterAttrs (_: a: a.enable or true) apps;
+
+  validateBackends = apps:
+    lib.mapAttrs (n: a: let
+      backend = a.backend or "rauthy";
+    in
+      if builtins.elem backend validBackends
+      then a
+      else throw "externalApp.${n}: unknown backend '${toString backend}' (expected \"rauthy\" or \"kanidm\").")
+    apps;
+
+  validatedEnabledApps = apps: validateBackends (enabledApps apps);
 
   # kanidm always needs a scopeMap target group; fall back to "<name>-users".
   kanidmGroupOf = name: app:
@@ -59,78 +71,50 @@
   };
 
   mkRauthyProvision = apps: let
-    rauthyApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "rauthy") (enabledApps apps);
+    rauthyApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "rauthy") (validatedEnabledApps apps);
+    perApp = lib.mapAttrs mkRauthyApp rauthyApps;
+    frags = lib.attrValues perApp;
   in {
-    clients = lib.mapAttrs mkRauthyClient rauthyApps;
+    clients = lib.mapAttrs (n: frag: frag.clients.${n}) perApp;
     # Merge all rauthy apps' users (keyed by email). Distinct apps keying the
     # same email is a real conflict (loud Nix merge error) — intentional.
-    users = lib.mkMerge (lib.mapAttrsToList (
-        _: a:
-          adapter.rauthyUsers {
-            users = a.users or {};
-            loginUrl = a.loginUrl or null;
-            commonGroups = lib.optional ((a.accessGroup or null) != null) a.accessGroup;
-          }
-      )
-      rauthyApps);
-    groups = lib.genAttrs (lib.unique (lib.concatMap (
-        a:
-          (lib.optional ((a.accessGroup or null) != null) a.accessGroup)
-          ++ adapter.rauthyGroupsOf (a.users or {})
-      )
-      (lib.attrValues rauthyApps))) (_: {});
+    users = lib.mkMerge (map (frag: frag.users) frags);
+    groups = lib.foldl' (acc: frag: acc // frag.groups) {} frags;
   };
 
-  kanidmGroupNamesOf = kanidmApps:
-    lib.unique (lib.concatMap (
-        n: lib.singleton (kanidmGroupOf n kanidmApps.${n}) ++ adapter.rauthyGroupsOf (kanidmApps.${n}.users or {})
-      )
-      (lib.attrNames kanidmApps));
-
-  unmanagedMembersFor = kanidmApps: group:
-    lib.unique (lib.concatMap (
-        n: let
-          a = kanidmApps.${n};
-        in
-          lib.attrNames (lib.filterAttrs (_: u:
-            !(u.manageProfile or true)
-            && (u.present or true)
-            && builtins.elem group ([(kanidmGroupOf n a)] ++ (u.groups or [])))
-          (a.users or {}))
-      )
-      (lib.attrNames kanidmApps));
-
   mkKanidmApp = name: app: let
-    single = {${name} = app // {backend = "kanidm";};};
-    groupNames = kanidmGroupNamesOf single;
+    users = app.users or {};
+    accessGroup = kanidmGroupOf name app;
+    groupNames = lib.unique ([accessGroup] ++ adapter.rauthyGroupsOf users);
+    unmanagedMembersFor = group:
+      lib.attrNames (lib.filterAttrs (_: u:
+        !(u.manageProfile or true)
+        && (u.present or true)
+        && builtins.elem group ([accessGroup] ++ (u.groups or [])))
+      users);
   in {
     systems.oauth2.${name} = mkKanidmClient name app;
     persons = adapter.kanidmPersons {
-      users = app.users or {};
-      group = kanidmGroupOf name app;
+      inherit users;
+      group = accessGroup;
     };
     groups = lib.genAttrs groupNames (group: {
-      members = unmanagedMembersFor single group;
+      members = unmanagedMembersFor group;
     });
   };
 
   mkKanidmProvision = apps: let
-    kanidmApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "kanidm") (enabledApps apps);
-    groupNames = kanidmGroupNamesOf kanidmApps;
+    kanidmApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "kanidm") (validatedEnabledApps apps);
+    perApp = lib.mapAttrs mkKanidmApp kanidmApps;
+    frags = lib.attrValues perApp;
+    groupNames = lib.unique (lib.concatMap (frag: builtins.attrNames frag.groups) frags);
   in {
-    systems.oauth2 = lib.mapAttrs mkKanidmClient kanidmApps;
-    persons = lib.mkMerge (lib.mapAttrsToList (
-        n: a:
-          adapter.kanidmPersons {
-            users = a.users or {};
-            group = kanidmGroupOf n a;
-          }
-      )
-      kanidmApps);
+    systems.oauth2 = lib.mapAttrs (n: frag: frag.systems.oauth2.${n}) perApp;
+    persons = lib.mkMerge (map (frag: frag.persons) frags);
     # Profile-owned users derive membership from persons. Existing host-owned
     # users are attached directly so the app never emits an incomplete person.
     groups = lib.genAttrs groupNames (group: {
-      members = lib.mkAfter (unmanagedMembersFor kanidmApps group);
+      members = lib.mkAfter (lib.unique (lib.concatMap (frag: (frag.groups.${group} or {}).members or []) frags));
     });
   };
 
@@ -139,6 +123,11 @@
     kanidmApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "kanidm") active;
   in
     lib.mapAttrsToList (n: a: {
+      assertion = builtins.elem (a.backend or "rauthy") validBackends;
+      message = "services.provenance.externalApps.${n}: unknown backend '${toString (a.backend or "")}' (expected \"rauthy\" or \"kanidm\").";
+    })
+    active
+    ++ lib.mapAttrsToList (n: a: {
       assertion = (a.backend or "rauthy") == "rauthy" || !(adapter.anyEmailed (a.users or {}));
       message = "services.provenance.externalApps.${n}: passwordInitByEmail users require backend = \"rauthy\" (kanidm has no emailed set-password flow). Either move the app to rauthy or give those users adapter.kanidmLogin.";
     })
@@ -163,7 +152,7 @@
     ) (lib.filterAttrs (_: a: adapter.anyEmailed (a.users or {}) && !(a.mailServerConfigured or false)) rauthyApps);
 
   translate = apps: let
-    active = enabledApps apps;
+    active = validatedEnabledApps apps;
     rauthyApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "rauthy") active;
     kanidmApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "kanidm") active;
   in {

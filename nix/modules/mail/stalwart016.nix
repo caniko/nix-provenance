@@ -189,6 +189,11 @@
     lib.unique
   ];
 
+  otherCredentialNames =
+    lib.optional (postgres.passwordFile != null) postgres.passwordCredential
+    ++ lib.optional cfg.provision.enable cfg.recoveryAdmin.passwordCredential
+    ++ builtins.attrNames cfg.credentials;
+
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
     ++ lib.optional cfg.provision.enable "${cfg.recoveryAdmin.passwordCredential}:${cfg.recoveryAdmin.passwordFile}"
@@ -712,6 +717,10 @@ in {
         message = "services.stalwart016.datastore.postgresql.createLocally requires passwordFile so the local role can use scram-sha-256 TCP auth.";
       }
       {
+        assertion = !(oidcDir.enable || oidcProv.enable) || cfg.provision.enable;
+        message = "services.stalwart016.oidc.directory and oidc.provider require services.stalwart016.provision.enable = true.";
+      }
+      {
         assertion = !oidcDir.enable || (oidcDir.issuerUrl != null && oidcDir.issuerUrl != "");
         message = "services.stalwart016.oidc.directory.enable requires a non-empty issuerUrl.";
       }
@@ -724,8 +733,8 @@ in {
         message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
       }
       {
-        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && !(cfg.credentials ? ${oidcProv.encryptionKeyCredential}));
-        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with services.stalwart016.credentials.";
+        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && !(builtins.elem oidcProv.encryptionKeyCredential otherCredentialNames));
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with another active Stalwart LoadCredential.";
       }
     ];
 

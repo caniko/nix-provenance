@@ -54,12 +54,33 @@
     services,
     unit,
     user,
-    defaultUser ? "%i",
+    template ? null,
   }: let
-    owner = (services.${unit} or {}).serviceConfig.User or defaultUser;
+    svc = services.${unit} or {};
+    svcCfg = svc.serviceConfig or {};
+    hasExplicitUser = (svcCfg ? User) && svcCfg.User != null;
+    explicitUser = svcCfg.User;
+    instanceMatchesUser = lib.hasSuffix "@${user}" unit;
+    derivedTemplate =
+      if template != null
+      then template
+      else if instanceMatchesUser
+      then lib.removeSuffix user unit
+      else null;
   in
     hasExecStart services unit
-    && (owner == defaultUser || owner == user);
+    && (
+      if hasExplicitUser
+      then explicitUser == user || (explicitUser == "%i" && instanceMatchesUser)
+      else
+        derivedTemplate
+        != null
+        && isTemplateOwned {
+          inherit services;
+          template = derivedTemplate;
+          expectedUser = "%i";
+        }
+    );
 
   mkLoadCredential = name: path: "${name}:${path}";
 

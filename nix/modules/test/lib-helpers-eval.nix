@@ -26,6 +26,16 @@
       ExecStart = "/bin/worker --user bob";
       User = "other";
     };
+    "orphan@alice".serviceConfig.ExecStart = "/bin/orphan";
+    "plain-alice".serviceConfig = {
+      ExecStart = "/bin/plain";
+      User = "alice";
+    };
+    "plain-root".serviceConfig.ExecStart = "/bin/plain";
+    "percent@bob".serviceConfig = {
+      ExecStart = "/bin/percent";
+      User = "%i";
+    };
     "provenance-oauth-alice-openai".serviceConfig.ExecStart = "/bin/oauth";
     "agenix-install-secrets".serviceConfig.ExecStart = "/bin/agenix-install";
     "agenix-chown".serviceConfig.ExecStart = "/bin/agenix-chown";
@@ -233,6 +243,26 @@ in
     unit = "worker@bob";
     user = "bob";
   });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "orphan@alice";
+    user = "alice";
+  });
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "plain-alice";
+    user = "alice";
+  };
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "plain-root";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "percent@bob";
+    user = "alice";
+  });
   assert creds.mkLoadCredential "api" "/run/agenix/api" == "api:/run/agenix/api";
   assert creds.mkLoadCredentials {
     b = "/run/b";
@@ -308,6 +338,18 @@ in
   assert translated.kanidm.systems.oauth2 ? internal;
   assert builtins.length (lib.filter (a: !a.assertion) invalidAssertions) == 3;
   assert builtins.length unackedWarnings == 1;
+  assert fails (extApp.translate {
+    typo = {
+      backend = "kanidmm";
+      redirectUris = ["https://typo.example.test/cb"];
+    };
+  });
+  assert lib.any (a: !a.assertion && lib.hasInfix "unknown backend" a.message) (extApp.mkAssertions {
+    typo = {
+      backend = "kanidmm";
+      redirectUris = ["https://typo.example.test/cb"];
+    };
+  });
   # lib.oauth checks
   assert oauth.isValidEnrollmentId "work-1" && !(oauth.isValidEnrollmentId "Bad_ID");
   assert oauth.isValidProviderProfile "openai" "opencode" && oauth.isValidProviderProfile "google" "antigravity";
@@ -330,11 +372,13 @@ in
   };
   assert t3Manifest.user == "alice" && (builtins.head t3Manifest.peers).environmentId == "env_atlas";
   # lib.immich checks
-  assert immichLib.provisionTokenPatch == immichLib.provisionTokenPatches.v3_1;
-  assert immichLib.provisionTokenPatchFor "3.1.0" == immichLib.provisionTokenPatches.v3_1;
-  assert immichLib.provisionTokenPatchFor "3.2.2" == immichLib.provisionTokenPatches.v3_2;
-  assert (immichLib.patchPackage (fakeImmich "3.1.0")).patches == [immichLib.provisionTokenPatches.v3_1];
-  assert (immichLib.patchPackage (fakeImmich "3.2.2")).patches == [immichLib.provisionTokenPatches.v3_2];
+  assert immichLib.provisionTokenPatch == immichLib.provisionTokenPatches.legacy;
+  assert immichLib.provisionTokenPatchFor "3.1.0" == immichLib.provisionTokenPatches.legacy;
+  assert immichLib.provisionTokenPatchFor "3.2.2" == immichLib.provisionTokenPatches.legacy;
+  assert immichLib.provisionTokenPatchFor "3.2.3" == immichLib.provisionTokenPatches.legacy;
+  assert immichLib.provisionTokenPatchFor "3.3.0" == immichLib.provisionTokenPatches.esm;
+  assert (immichLib.patchPackage (fakeImmich "3.2.2")).patches == [immichLib.provisionTokenPatches.legacy];
+  assert (immichLib.patchPackage (fakeImmich "3.3.0")).patches == [immichLib.provisionTokenPatches.esm];
   # lib.stalwart checks
   assert swlib.credentialPath "internal_oauth_key" == "/run/credentials/stalwart.service/internal_oauth_key";
   assert swlib.mkCredentialSecret "internal_oauth_key"
@@ -369,9 +413,9 @@ in
       jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null
       jq -e '.version == 1 and .target.enrollment == "work"' ${oauthManifestFile} > /dev/null
       jq -e '.user == "alice" and .peers[0].environmentId == "env_atlas"' ${t3ManifestFile} > /dev/null
-      test -f ${immichLib.provisionTokenPatches.v3_1}
-      test -f ${immichLib.provisionTokenPatches.v3_2}
-      grep -Fq 'provision-token.command.js' ${immichLib.provisionTokenPatches.v3_2}
+      test -f ${immichLib.provisionTokenPatches.legacy}
+      test -f ${immichLib.provisionTokenPatches.esm}
+      grep -Fq 'provision-token.command.js' ${immichLib.provisionTokenPatches.esm}
       # Execute lib.ntfy.tokenGenerator under strict bash -euo pipefail.
       token="$(bash -euo pipefail -c ${lib.escapeShellArg (ntfyLib.tokenGenerator {inherit pkgs;})})"
       printf '%s' "$token" | grep -Eq ${lib.escapeShellArg ntfyLib.tokenPattern} \

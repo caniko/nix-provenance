@@ -60,6 +60,30 @@
       };
     };
   };
+  collidingRecoveryCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+      encryptionKeyCredential = "recovery_admin_password";
+    };
+  };
+  collidingPgCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+      encryptionKeyCredential = "pg_password";
+    };
+  };
+  disabledProvision = evaluate {
+    services.stalwart016 = {
+      provision.enable = false;
+      oidc.directory = {
+        enable = true;
+        issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      };
+      oidc.provider.enable = true;
+    };
+  };
 
   plan = configured.config.environment.etc."stalwart016/apply.ndjson".source;
   loadCredentials = configured.config.systemd.services.stalwart.serviceConfig.LoadCredential;
@@ -68,6 +92,9 @@ in
   assert failed missingIssuer != [];
   assert failed storeKey != [];
   assert failed collidingCred != [];
+  assert failed collidingRecoveryCred != [];
+  assert failed collidingPgCred != [];
+  assert failed disabledProvision != [];
   assert builtins.elem "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key" loadCredentials;
     pkgs.runCommand "stalwart016-oidc-eval" {nativeBuildInputs = [pkgs.jq];} ''
       # OIDC directory upsert matches expected 0.16 Oidc schema.
