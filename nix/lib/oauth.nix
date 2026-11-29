@@ -377,57 +377,155 @@
     then value
     else throw "oauth.mkT3EnrollmentManifest: ${field} must be null or an integer between 1 and 65535.";
 
-  validateT3OriginUrl = schemes: field: value:
-    if isSafeT3OriginUrl schemes value
-    then value
-    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a bare origin URL (${lib.concatStringsSep "/" schemes}) without credentials, query, fragment, path, whitespace, or Nix string context.";
-
-  expectedT3WsBaseUrl = httpBaseUrl:
-    if lib.hasPrefix "https://" httpBaseUrl
-    then "wss://${lib.removePrefix "https://" httpBaseUrl}"
-    else "ws://${lib.removePrefix "http://" httpBaseUrl}";
-
-  isCanonicalT3BearerHttpUrl = value:
-    isSafeT3OriginUrl ["http://" "https://"] value
-    && lib.hasSuffix "/" value
-    && (let
-      isHttps = lib.hasPrefix "https://" value;
-      scheme =
-        if isHttps
-        then "https://"
-        else "http://";
-      authority = lib.removeSuffix "/" (lib.removePrefix scheme value);
-      portStr =
-        if lib.hasPrefix "[" authority
-        then let
-          tail = builtins.elemAt (lib.splitString "]" (lib.removePrefix "[" authority)) 1;
-        in
-          if tail == ""
-          then null
-          else lib.removePrefix ":" tail
-        else let
-          parts = lib.splitString ":" authority;
-        in
-          if builtins.length parts == 1
-          then null
-          else builtins.elemAt parts 1;
+  hexDigitVal = {
+    "0" = 0;
+    "1" = 1;
+    "2" = 2;
+    "3" = 3;
+    "4" = 4;
+    "5" = 5;
+    "6" = 6;
+    "7" = 7;
+    "8" = 8;
+    "9" = 9;
+    a = 10;
+    b = 11;
+    c = 12;
+    d = 13;
+    e = 14;
+    f = 15;
+  };
+  parseHex16 = s:
+    lib.foldl' (acc: ch: acc * 16 + hexDigitVal.${ch}) 0 (lib.stringToCharacters (lib.toLower s));
+  ipv4ToSegments = ip: let
+    octets = map lib.toIntBase10 (lib.splitString "." ip);
+  in [
+    (builtins.elemAt octets 0 * 256 + builtins.elemAt octets 1)
+    (builtins.elemAt octets 2 * 256 + builtins.elemAt octets 3)
+  ];
+  ipv6Segments = host: let
+    halves = lib.splitString "::" host;
+  in
+    if builtins.length halves == 1
+    then let
+      groups = lib.splitString ":" host;
     in
-      authority
-      == lib.toLower authority
-      && (
-        portStr
-        == null
-        || (
-          !(lib.hasPrefix "0" portStr)
-          && !(isHttps && portStr == "443")
-          && !(!isHttps && portStr == "80")
-        )
-      ));
+      if lib.hasInfix "." (lib.last groups)
+      then map parseHex16 (lib.init groups) ++ ipv4ToSegments (lib.last groups)
+      else map parseHex16 groups
+    else let
+      leftStr = builtins.head halves;
+      rightStr = builtins.elemAt halves 1;
+      left =
+        if leftStr == ""
+        then []
+        else map parseHex16 (lib.splitString ":" leftStr);
+      rightRaw =
+        if rightStr == ""
+        then []
+        else lib.splitString ":" rightStr;
+      right =
+        if rightRaw != [] && lib.hasInfix "." (lib.last rightRaw)
+        then map parseHex16 (lib.init rightRaw) ++ ipv4ToSegments (lib.last rightRaw)
+        else map parseHex16 rightRaw;
+      zeros = builtins.genList (_: 0) (8 - builtins.length left - builtins.length right);
+    in
+      left ++ zeros ++ right;
 
-  isMatchingT3BearerUrls = httpBaseUrl: wsBaseUrl:
-    isCanonicalT3BearerHttpUrl httpBaseUrl
+  # Parse a validated http(s) origin matching crates/provenance-t3-enroll/src/lib.rs
+  # Origin::parse(), Origin::Display, and Origin::ensure_credential_safe().
+  parseT3HttpOrigin = value: let
+    isHttps = lib.hasPrefix "https://" value;
+    scheme =
+      if isHttps
+      then "https"
+      else "http";
+    authority = lib.removeSuffix "/" (lib.removePrefix "${scheme}://" value);
+    ipv6 = lib.hasPrefix "[" authority;
+    host = lib.toLower (
+      if ipv6
+      then builtins.head (lib.splitString "]" (lib.removePrefix "[" authority))
+      else builtins.head (lib.splitString ":" authority)
+    );
+    rawPort =
+      if ipv6
+      then let
+        tail = builtins.elemAt (lib.splitString "]" (lib.removePrefix "[" authority)) 1;
+      in
+        if tail == ""
+        then null
+        else lib.toIntBase10 (lib.removePrefix ":" tail)
+      else let
+        parts = lib.splitString ":" authority;
+      in
+        if builtins.length parts == 1
+        then null
+        else lib.toIntBase10 (builtins.elemAt parts 1);
+    port =
+      if (scheme == "http" && rawPort == 80) || (scheme == "https" && rawPort == 443)
+      then null
+      else rawPort;
+    canonicalAuthority =
+      (
+        if ipv6
+        then "[${host}]"
+        else host
+      )
+      + lib.optionalString (port != null) ":${toString port}";
+    segs =
+      if ipv6
+      then ipv6Segments host
+      else [];
+    isLoopback =
+      host
+      == "localhost"
+      || (!ipv6 && isValidIpv4 host && lib.hasPrefix "127." host)
+      || (ipv6 && segs == [0 0 0 0 0 0 0 1]);
+    isTailnet =
+      lib.hasSuffix ".ts.net" host
+      || (ipv6 && builtins.elemAt segs 0 == 64890 && builtins.elemAt segs 1 == 4444 && builtins.elemAt segs 2 == 41440);
+  in {
+    inherit scheme host ipv6 port canonicalAuthority isLoopback isTailnet;
+    canonicalOrigin = "${scheme}://${canonicalAuthority}";
+    isCredentialSafe = isHttps || isLoopback || isTailnet;
+  };
+
+  isCredentialSafeT3Origin = value:
+    isSafeT3OriginUrl ["http://" "https://"] value
+    && (parseT3HttpOrigin value).isCredentialSafe;
+
+  canonicalT3HttpOrigin = value:
+    (parseT3HttpOrigin value).canonicalOrigin;
+
+  isMatchingT3BearerUrls = peerUrls: httpBaseUrl: wsBaseUrl:
+    isCredentialSafeT3Origin httpBaseUrl
     && isSafeT3OriginUrl ["ws://" "wss://"] wsBaseUrl
-    && wsBaseUrl == expectedT3WsBaseUrl httpBaseUrl;
+    && builtins.isList peerUrls
+    && lib.all isCredentialSafeT3Origin peerUrls
+    && (let
+      origin = parseT3HttpOrigin httpBaseUrl;
+      wsScheme =
+        if origin.scheme == "https"
+        then "wss"
+        else "ws";
+      canonicalPeerOrigins = map canonicalT3HttpOrigin peerUrls;
+    in
+      httpBaseUrl
+      == "${origin.canonicalOrigin}/"
+      && wsBaseUrl == "${wsScheme}://${origin.canonicalAuthority}/"
+      && builtins.elem origin.canonicalOrigin canonicalPeerOrigins);
+
+  validateT3PeerUrls = urls:
+    if !(builtins.isList urls && builtins.length urls >= 1 && builtins.length urls <= 8)
+    then throw "oauth.mkT3EnrollmentManifest: peer.urls must declare between 1 and 8 origin URLs."
+    else if !(lib.all isCredentialSafeT3Origin urls)
+    then throw "oauth.mkT3EnrollmentManifest: peer.urls entries must be credential-safe bare origin URLs (https://, or plain http:// only on localhost/127.0.0.0/8/::1/*.ts.net/fd7a:115c:a1e0::/48) without credentials, query, fragment, path, whitespace, or Nix string context."
+    else let
+      canonical = map canonicalT3HttpOrigin urls;
+    in
+      if builtins.length canonical != builtins.length (lib.unique canonical)
+      then throw "oauth.mkT3EnrollmentManifest: peer.urls must not contain duplicate canonical origins."
+      else urls;
 
   mkT3EnrollmentManifest = {
     user,
@@ -435,7 +533,88 @@
     t3 ? "t3",
     desktop ? null,
     peers ? [],
-  }: {
+  }: let
+    validatedPeers =
+      if !(builtins.isList peers)
+      then throw "oauth.mkT3EnrollmentManifest: peers must be a list."
+      else let
+        built = map (peer: let
+          owner = peer.owner or null;
+          manual = owner == null;
+          environmentId = validateOptionalField isValidT3EnvironmentId "peer.environmentId must be null or a 1..256 character non-blank literal string without surrounding whitespace, control characters, or Nix string context." (peer.environmentId or null);
+          urls = validateT3PeerUrls (peer.urls or []);
+          pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
+          peerDesktop = peer.desktop or null;
+        in
+          if manual && environmentId == null
+          then throw "oauth.mkT3EnrollmentManifest: peers without an owner executor must declare environmentId."
+          else if !manual && pairingCodeFile != null
+          then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with pairingCodeFile."
+          else if peerDesktop != null && desktop == null
+          then throw "oauth.mkT3EnrollmentManifest: manifest desktop command is required when a peer declares desktop routes."
+          else if peerDesktop != null && (peerDesktop.bearer or null) == null && (peerDesktop.ssh or null) == null
+          then throw "oauth.mkT3EnrollmentManifest: desktop routes must declare a bearer or SSH connection."
+          else {
+            inherit environmentId urls pairingCodeFile;
+            access = validateField isValidT3Access "peer.access must be one of [${lib.concatStringsSep ", " t3AccessValues}] without Nix string context." peer.access;
+            owner =
+              if manual
+              then null
+              else {
+                host = validateField isValidT3OwnerHost "owner.host must be a 1..255 character ASCII [A-Za-z0-9._:-] host or SSH alias without leading '-' or Nix string context." owner.host;
+                t3 = validateAbsoluteCommandPath "owner.t3" owner.t3;
+                baseDir = validateRuntimeDirectory "owner.baseDir" owner.baseDir;
+              };
+            desktop =
+              if peerDesktop == null
+              then null
+              else {
+                bearer =
+                  if (peerDesktop.bearer or null) == null
+                  then null
+                  else let
+                    httpBaseUrl = peerDesktop.bearer.httpBaseUrl;
+                    wsBaseUrl = peerDesktop.bearer.wsBaseUrl;
+                    credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peerDesktop.bearer.credentialFile or null);
+                  in
+                    if !isMatchingT3BearerUrls urls httpBaseUrl wsBaseUrl
+                    then throw "oauth.mkT3EnrollmentManifest: desktop.bearer URLs must be canonical (lowercase host, no leading-zero or default ports, trailing '/'), credential-safe, match ws/wss authority, and match one of peer.urls."
+                    else if manual && credentialFile == null
+                    then throw "oauth.mkT3EnrollmentManifest: manual desktop bearer route requires credentialFile."
+                    else if !manual && credentialFile != null
+                    then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.bearer.credentialFile."
+                    else {
+                      inherit httpBaseUrl wsBaseUrl credentialFile;
+                    };
+                ssh =
+                  if (peerDesktop.ssh or null) == null
+                  then null
+                  else let
+                    credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peerDesktop.ssh.credentialFile or null);
+                  in
+                    if manual && credentialFile == null
+                    then throw "oauth.mkT3EnrollmentManifest: manual desktop SSH route requires credentialFile."
+                    else if !manual && credentialFile != null
+                    then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.ssh.credentialFile."
+                    else {
+                      alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerDesktop.ssh.alias;
+                      hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerDesktop.ssh.hostname;
+                      username = validateOptionalField (v: isValidT3SshField v && v == user) "desktop.ssh.username must be null or match the manifest user without whitespace, control characters, or Nix string context." (peerDesktop.ssh.username or null);
+                      port = validateOptionalPort "desktop.ssh.port" (peerDesktop.ssh.port or null);
+                      inherit credentialFile;
+                    };
+              };
+          })
+        peers;
+        envIds = builtins.filter (id: id != null) (map (p: p.environmentId) built);
+        allOrigins = lib.concatMap (p: map canonicalT3HttpOrigin p.urls) built;
+      in
+        if builtins.length envIds != builtins.length (lib.unique envIds)
+        then throw "oauth.mkT3EnrollmentManifest: peer environmentId values must be unique."
+        else if builtins.length allOrigins != builtins.length (lib.unique allOrigins)
+        then throw "oauth.mkT3EnrollmentManifest: canonical peer URLs must be unique across peers."
+        else built;
+  in {
     user = validateField isValidT3User "user must be a 1..255 character literal username without leading '-', '@', whitespace, control characters, or Nix string context." user;
     baseDir = validateRuntimeDirectory "baseDir" baseDir;
     t3 = validateCommandPath "t3" t3;
@@ -443,50 +622,7 @@
       if desktop == null
       then null
       else validateCommandPath "desktop" desktop;
-    peers =
-      map (peer: {
-        environmentId = validateOptionalField isValidT3EnvironmentId "peer.environmentId must be null or a 1..256 character non-blank literal string without surrounding whitespace, control characters, or Nix string context." (peer.environmentId or null);
-        access = validateField isValidT3Access "peer.access must be one of [${lib.concatStringsSep ", " t3AccessValues}] without Nix string context." peer.access;
-        urls = map (validateT3OriginUrl ["http://" "https://"] "peer.urls") (peer.urls or []);
-        pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
-        owner =
-          if (peer.owner or null) == null
-          then null
-          else {
-            host = validateField isValidT3OwnerHost "owner.host must be a 1..255 character ASCII [A-Za-z0-9._:-] host or SSH alias without leading '-' or Nix string context." peer.owner.host;
-            t3 = validateAbsoluteCommandPath "owner.t3" peer.owner.t3;
-            baseDir = validateRuntimeDirectory "owner.baseDir" peer.owner.baseDir;
-          };
-        desktop =
-          if (peer.desktop or null) == null
-          then null
-          else {
-            bearer =
-              if (peer.desktop.bearer or null) == null
-              then null
-              else let
-                httpBaseUrl = validateT3OriginUrl ["http://" "https://"] "desktop.bearer.httpBaseUrl" peer.desktop.bearer.httpBaseUrl;
-                wsBaseUrl = validateT3OriginUrl ["ws://" "wss://"] "desktop.bearer.wsBaseUrl" peer.desktop.bearer.wsBaseUrl;
-              in
-                if !isMatchingT3BearerUrls httpBaseUrl wsBaseUrl
-                then throw "oauth.mkT3EnrollmentManifest: desktop.bearer.httpBaseUrl must end with '/' and desktop.bearer.wsBaseUrl must match its authority and corresponding ws/wss scheme."
-                else {
-                  inherit httpBaseUrl wsBaseUrl;
-                  credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
-                };
-            ssh =
-              if (peer.desktop.ssh or null) == null
-              then null
-              else {
-                alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.alias;
-                hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.hostname;
-                username = validateOptionalField (v: isValidT3SshField v && v == user) "desktop.ssh.username must be null or match the manifest user without whitespace, control characters, or Nix string context." (peer.desktop.ssh.username or null);
-                port = validateOptionalPort "desktop.ssh.port" (peer.desktop.ssh.port or null);
-                credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
-              };
-          };
-      })
-      peers;
+    peers = validatedPeers;
   };
 in {
   inherit
@@ -506,6 +642,8 @@ in {
     isValidT3User
     isValidT3OwnerHost
     isSafeT3OriginUrl
+    isCredentialSafeT3Origin
+    canonicalT3HttpOrigin
     isMatchingT3BearerUrls
     unitName
     stateDirectory

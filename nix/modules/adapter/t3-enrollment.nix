@@ -13,7 +13,8 @@
   absolutePath = oauthLib.isAbsolutePath;
   runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
   commandPath = oauthLib.isCommandPath;
-  httpOriginUrl = oauthLib.isSafeT3OriginUrl ["http://" "https://"];
+  credentialSafeOrigin = oauthLib.isCredentialSafeT3Origin;
+  canonicalOrigin = oauthLib.canonicalT3HttpOrigin;
   matchingBearerUrls = oauthLib.isMatchingT3BearerUrls;
 
   accessType = lib.types.enum oauthLib.t3AccessValues;
@@ -257,8 +258,24 @@ in {
         message = "nix-provenance.t3Enrollment.desktop is required when a peer declares desktop routes.";
       }
       {
-        assertion = lib.all (peer: peer.urls != [] && lib.all httpOriginUrl peer.urls) cfg.peers;
-        message = "nix-provenance.t3Enrollment peers must declare at least one safe bare http(s) origin URL without credentials or Nix string context.";
+        assertion =
+          lib.all (
+            peer:
+              builtins.length peer.urls
+              >= 1
+              && builtins.length peer.urls <= 8
+              && lib.all credentialSafeOrigin peer.urls
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment peers must declare 1 to 8 credential-safe bare origin URLs (https://, or plain http:// only on loopback/Tailscale) without credentials or Nix string context.";
+      }
+      {
+        assertion = let
+          allValidUrls = lib.all (peer: lib.all credentialSafeOrigin peer.urls) cfg.peers;
+          allOrigins = lib.concatMap (peer: map canonicalOrigin peer.urls) cfg.peers;
+        in
+          !allValidUrls || builtins.length allOrigins == builtins.length (lib.unique allOrigins);
+        message = "nix-provenance.t3Enrollment canonical peer URLs must be unique within and across peers.";
       }
       {
         assertion =
@@ -267,10 +284,10 @@ in {
               peer.desktop
               == null
               || peer.desktop.bearer == null
-              || matchingBearerUrls peer.desktop.bearer.httpBaseUrl peer.desktop.bearer.wsBaseUrl
+              || matchingBearerUrls peer.urls peer.desktop.bearer.httpBaseUrl peer.desktop.bearer.wsBaseUrl
           )
           cfg.peers;
-        message = "nix-provenance.t3Enrollment desktop bearer URLs must be matching normalized bare http(s)/ws(s) origin URLs ending with '/' without credentials or Nix string context.";
+        message = "nix-provenance.t3Enrollment desktop bearer URLs must be canonical, credential-safe, matching http(s)/ws(s) origin URLs ending with '/', and belong to peer.urls.";
       }
       {
         assertion = lib.all (peer: peer.desktop == null || peer.desktop.bearer != null || peer.desktop.ssh != null) cfg.peers;

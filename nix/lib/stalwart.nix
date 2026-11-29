@@ -202,6 +202,10 @@ in {
   }:
     if !isValidProviderSecretKey encryptionKey
     then throw "stalwart.oidcProvider: encryptionKey must be a non-inline Stalwart SecretKey reference (File with literal runtime filePath, or EnvironmentVariable with valid variableName)."
+    else if !builtins.isBool anonymousClientRegistration
+    then throw "stalwart.oidcProvider: anonymousClientRegistration must be a boolean."
+    else if !builtins.isBool requireClientRegistration
+    then throw "stalwart.oidcProvider: requireClientRegistration must be a boolean."
     else {
       inherit anonymousClientRegistration requireClientRegistration encryptionKey;
     };

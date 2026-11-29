@@ -1158,6 +1158,14 @@ in
     "@type" = "EnvironmentVariable";
     variableName = "OAUTH_KEY";
   };
+  assert fails (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretEnv "OAUTH_KEY";
+    anonymousClientRegistration = "false";
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretEnv "OAUTH_KEY";
+    requireClientRegistration = "true";
+  });
   # State directories permit ordinary path characters like spaces and brackets
   # while still rejecting Nix path literals, /nix/store, and Nix string context.
   assert (oauth.mkT3EnrollmentManifest {
@@ -1199,6 +1207,7 @@ in
     peers = [
       {
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         owner = {
           host = "atlas";
           t3 = "t3";
@@ -1240,6 +1249,7 @@ in
     (oauth.mkT3EnrollmentManifest {
       user = "alice";
       baseDir = "/var/lib/T3 [work]";
+      desktop = "/run/current-system/sw/bin/t3-code";
       peers = [
         {
           environmentId = "env_atlas";
@@ -1262,6 +1272,20 @@ in
       ];
     }).peers).pairingCodeFile
   == "/run/t3/T3 [work]/pairing-code";
+  # Credential-safe HTTP trust rules and bearer origin membership match
+  # crates/provenance-t3-enroll/src/lib.rs Origin::ensure_credential_safe() and validate_desktop().
+  assert oauth.isCredentialSafeT3Origin "https://one.example/";
+  assert oauth.isCredentialSafeT3Origin "http://localhost:8080/";
+  assert oauth.isCredentialSafeT3Origin "http://127.0.0.1:8080/";
+  assert oauth.isCredentialSafeT3Origin "http://[::1]:8080/";
+  assert oauth.isCredentialSafeT3Origin "http://atlas.example.ts.net/";
+  assert oauth.isCredentialSafeT3Origin "http://[fd7a:115c:a1e0::1]:8080/";
+  assert !(oauth.isCredentialSafeT3Origin "http://one.example/");
+  assert !(oauth.isCredentialSafeT3Origin "http://[2001:db8::1]/");
+  assert oauth.isMatchingT3BearerUrls ["https://one.example"] "https://one.example/" "wss://one.example/";
+  assert oauth.isMatchingT3BearerUrls ["http://localhost:8080"] "http://localhost:8080/" "ws://localhost:8080/";
+  assert !(oauth.isMatchingT3BearerUrls ["https://one.example/"] "https://two.example/" "wss://two.example/");
+  assert !(oauth.isMatchingT3BearerUrls ["http://one.example/"] "http://one.example/" "ws://one.example/");
   # Field-specific T3 metadata validation matches crates/provenance-t3-enroll/src/lib.rs.
   assert lib.all oauth.isValidT3Access oauth.t3AccessValues;
   assert !(oauth.isValidT3Access "manual");
@@ -1272,6 +1296,120 @@ in
   assert !(oauth.isValidT3EnvironmentId "   ") && !(oauth.isValidT3EnvironmentId " env_atlas") && !(oauth.isValidT3EnvironmentId (repeatChar 257 "a"));
   assert oauth.isValidT3SshField "atlas.example.ts.net" && !(oauth.isValidT3SshField "atlas office") && !(oauth.isValidT3SshField (repeatChar 256 "a"));
   assert oauth.isValidT3User "alice" && !(oauth.isValidT3User "-alice") && !(oauth.isValidT3User "alice@host") && !(oauth.isValidT3User "alice bob");
+  # Structural peer checks enforced directly by mkT3EnrollmentManifest.
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["http://one.example/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net/";
+          wsBaseUrl = "wss://atlas.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://one.example/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://two.example/";
+          wsBaseUrl = "wss://two.example/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        pairingCodeFile = "/run/agenix/t3-pair";
+        owner = {
+          host = "atlas";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://one.example/"];
+      }
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://two.example/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_one";
+        access = "approval-required";
+        urls = ["https://one.example/"];
+      }
+      {
+        environmentId = "env_two";
+        access = "approval-required";
+        urls = ["https://ONE.example:443"];
+      }
+    ];
+  }));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
@@ -1313,6 +1451,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1329,6 +1468,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1346,6 +1486,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1362,6 +1503,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1378,6 +1520,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1394,6 +1537,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1410,6 +1554,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1426,6 +1571,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1464,6 +1610,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1480,6 +1627,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1526,6 +1674,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1542,6 +1691,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1559,6 +1709,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1576,6 +1727,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1608,6 +1760,7 @@ in
     peers = [
       {
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         owner = {
           host = "atlas";
           t3 = "/run/current-system/sw/bin/t3";
@@ -1622,6 +1775,7 @@ in
     peers = [
       {
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         owner = {
           host = "atlas";
           t3 = "/run/current-system/sw/bin/t3";
@@ -1636,6 +1790,7 @@ in
     peers = [
       {
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         owner = {
           host = "atlas";
           t3 = "/run/current-system/sw/bin/t3";
@@ -1676,6 +1831,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
@@ -1692,6 +1848,7 @@ in
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
     peers = [
       {
         environmentId = "env_atlas";
