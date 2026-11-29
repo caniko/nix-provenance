@@ -70,12 +70,18 @@ taxonomy and checklist.
   See [Proton VPN account login](docs/src/guides/proton-vpn.md).
 
 - `packages.<system>.{identity-cli,immich-provision,rauthy-provision,vikunja-provision,forgejo-provision,github-provision,stalwart016-provision,windmill-provision,n8n-provision,forgejo-cli,forgejo-cli-nushell-completion,docs,site}`
-- `nixosModules.{immich,rauthy,vikunja,vikunjaProvision,forgejo,stalwart,stalwart016,kanidmCredentials,externalApp,windmillProvision,n8nProvision}` (plus
+- `nixosModules.{immich,rauthyServer,rauthy,vikunja,vikunjaProvision,ntfy,forgejo,stalwart,stalwart016,kanidmCredentials,externalApp,identityCli,tuwunel,t3codeCredentials,t3Enrollment,oauth,windmillProvision,n8nProvision}` (plus
   `default = rauthy`, a back-compat alias retained only during the canix migration)
-- `lib.{immich,rauthy,vikunja,forgejo,stalwart,adapter,passwords}` — `usersFromKanidmPersons`
-  for Immich/Rauthy, service-specific `kanidmOAuth2System` helpers for Immich,
-  Vikunja, and Forgejo, Stalwart's kanidm LDAP helpers, and `adapter` — the
-  backend-agnostic primitives third-party flakes use (see below)
+- `lib.{immich,rauthy,vikunja,forgejo,stalwart,adapter,passwords,caddy,ntfy,credentials,externalApp,oauth,mkTokenContract}` — `usersFromKanidmPersons`
+  for Immich/Rauthy, service-specific `kanidmOAuth2System` helpers and Immich's
+  version-selected provision-token patch (`lib.immich.provisionTokenPatchFor` /
+  `patchPackage`), Stalwart's kanidm LDAP and OIDC registry helpers, Caddy OIDC
+  provider builders (`lib.caddy`), ntfy env-script and token generator
+  (`lib.ntfy`), and Paradigm 2 helpers for owned flakes: `adapter`,
+  `credentials` (`LoadCredential` binding, runtime-path validation, unit
+  ownership, ordering), `externalApp` (pure Rauthy/Kanidm client translation),
+  `oauth` (enrollment IDs and manifest builders), and `mkTokenContract` (pure
+  non-secret workload-token contracts)
 - `homeModules.fj` — installs nixpkgs' `forgejo-cli` plus its validated Nushell
   completion and provides `nix-provenance.fj.enable`.
 - `homeModules.github` — per-account user units that reconcile a GitHub
