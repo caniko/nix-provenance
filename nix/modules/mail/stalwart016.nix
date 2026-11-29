@@ -189,15 +189,26 @@
     lib.unique
   ];
 
-  effectiveLoadCredentials = let
-    raw = config.systemd.services.stalwart.serviceConfig.LoadCredential or [];
-  in
-    if builtins.isList raw
-    then raw
-    else [raw];
+  asList = value:
+    if value == null
+    then []
+    else if builtins.isList value
+    then value
+    else [value];
 
+  credentialIdOf = entry: builtins.head (lib.splitString ":" entry);
+  stalwartServiceCfg = config.systemd.services.stalwart.serviceConfig;
+  effectiveLoadCredentials = asList (stalwartServiceCfg.LoadCredential or []);
+  effectiveOtherCredentialIds =
+    map credentialIdOf (
+      asList (stalwartServiceCfg.LoadCredentialEncrypted or [])
+      ++ asList (stalwartServiceCfg.SetCredential or [])
+      ++ asList (stalwartServiceCfg.SetCredentialEncrypted or [])
+    )
+    ++ asList (stalwartServiceCfg.ImportCredential or []);
   oidcEncryptionKeyEntries =
-    builtins.filter (entry: builtins.head (lib.splitString ":" entry) == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
+    builtins.filter (entry: credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
+  expectedOidcEncryptionKeyEntry = "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
 
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
@@ -738,8 +749,12 @@ in {
         message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
       }
       {
-        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && builtins.length oidcEncryptionKeyEntries == 1);
-        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with another LoadCredential entry on stalwart.service.";
+        assertion =
+          !(oidcProv.enable && oidcProv.encryptionKeyFile != null)
+          || (creds.isSafeName oidcProv.encryptionKeyCredential
+            && oidcEncryptionKeyEntries == [expectedOidcEncryptionKeyEntry]
+            && !(builtins.elem oidcProv.encryptionKeyCredential effectiveOtherCredentialIds));
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name uniquely bound by LoadCredential without colliding with LoadCredentialEncrypted, SetCredential, SetCredentialEncrypted, or ImportCredential on stalwart.service.";
       }
     ];
 

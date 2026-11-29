@@ -50,36 +50,20 @@
     hasExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
+  # Verify that `unit` defines an ExecStart and explicitly pins `User` to
+  # `user` (or `%i` when the unit name carries `@<user>`). Inheriting `User=%i`
+  # from a template is intentionally not trusted because a standalone unit or a
+  # unit shipped by `systemd.packages` shadows the template and runs as root.
   isInstanceOwned = {
     services,
     unit,
     user,
   }: let
-    svc = services.${unit} or {};
-    svcCfg = svc.serviceConfig or {};
-    hasExplicitUser = (svcCfg ? User) && svcCfg.User != null;
-    explicitUser = svcCfg.User;
-    instanceMatchesUser = lib.hasSuffix "@${user}" unit;
-    matchingTemplate =
-      if instanceMatchesUser
-      then lib.removeSuffix user unit
-      else null;
-    isDropin = (svc.overrideStrategy or null) == "asDropin";
+    svcCfg = (services.${unit} or {}).serviceConfig or {};
+    explicitUser = svcCfg.User or null;
   in
     hasExecStart services unit
-    && (
-      if hasExplicitUser
-      then explicitUser == user || (explicitUser == "%i" && instanceMatchesUser)
-      else
-        isDropin
-        && matchingTemplate
-        != null
-        && isTemplateOwned {
-          inherit services;
-          template = matchingTemplate;
-          expectedUser = "%i";
-        }
-    );
+    && (explicitUser == user || (explicitUser == "%i" && lib.hasSuffix "@${user}" unit));
 
   mkLoadCredential = name: path: "${name}:${path}";
 
@@ -119,6 +103,7 @@
 
   mkUnitBinding = {
     services,
+    user ? null,
     credentials ? {},
     environment ? {},
     oauthUnit ? null,
@@ -133,6 +118,9 @@
     };
   in
     lib.mkMerge [
+      (lib.optionalAttrs (user != null) {
+        serviceConfig.User = lib.mkDefault user;
+      })
       (lib.optionalAttrs hasCreds {
         serviceConfig.LoadCredential = mkLoadCredentials credentials;
       })

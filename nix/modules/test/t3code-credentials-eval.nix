@@ -132,6 +132,7 @@ in
   assert valid enabled;
   assert enabled.systemd.services."t3-runner@".serviceConfig.User == "%i";
   assert enabled.systemd.services."t3-runner@".requires == [];
+  assert enabled.systemd.services."t3-runner@alice".serviceConfig.User == "alice";
   assert enabled.systemd.services."t3-runner@alice".serviceConfig.LoadCredential == ["claude-oauth:/run/agenix/t3code-claude-alice"];
   assert enabled.systemd.services."t3-runner@alice".environment
   == {
@@ -222,10 +223,6 @@ in
       ExecStart = "/fixture/t3 runner";
       User = "root";
     };
-    nix-provenance.t3code.users.alice.claudeTokenFile = "/run/agenix/alice";
-  };
-  assert invalid {
-    systemd.services."t3-runner@alice".overrideStrategy = "asDropinIfExists";
     nix-provenance.t3code.users.alice.claudeTokenFile = "/run/agenix/alice";
   };
   assert invalid {

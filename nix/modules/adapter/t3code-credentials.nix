@@ -90,7 +90,7 @@ in {
     (lib.mkIf (active != {}) {
       systemd.services = lib.mapAttrs' (user: settings:
         lib.nameValuePair "t3-runner@${user}" (creds.mkUnitBinding {
-          inherit services;
+          inherit services user;
           credentials = lib.optionalAttrs (settings.claudeTokenFile != null) {
             claude-oauth = settings.claudeTokenFile;
           };

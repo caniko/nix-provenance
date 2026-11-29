@@ -976,9 +976,15 @@ in
           printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
           CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
           printf '\n' > "$TMPDIR/creds/mailer-password"
-          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: newline-only mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
           : > "$TMPDIR/creds/mailer-password"
-          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: empty mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
           touch $out
         '';
 

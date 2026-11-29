@@ -23,7 +23,14 @@
     };
     "worker@alice" = {
       overrideStrategy = "asDropin";
-      serviceConfig.ExecStart = "/bin/worker --user alice";
+      serviceConfig = {
+        ExecStart = "/bin/worker --user alice";
+        User = "alice";
+      };
+    };
+    "worker@dropin-unpinned" = {
+      overrideStrategy = "asDropin";
+      serviceConfig.ExecStart = "/bin/worker --user dropin-unpinned";
     };
     "worker@standalone" = {
       overrideStrategy = "asDropinIfExists";
@@ -249,6 +256,11 @@ in
     services = mockServices;
     unit = "worker@bob";
     user = "bob";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "worker@dropin-unpinned";
+    user = "dropin-unpinned";
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;
