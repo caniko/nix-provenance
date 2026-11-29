@@ -518,6 +518,54 @@ in
     name = "../escape.json";
     credentials.github = "forge-github";
   });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra-outpath.json";
+    credentials.github = "forge-github";
+    extra.outPath = "output";
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra-tostring.json";
+    credentials.github = "forge-github";
+    extra.__toString = _: "output";
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-cred-outpath.json";
+    credentials.outPath = "forge-github";
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra-path.json";
+    credentials.github = "forge-github";
+    extra.metadata.exampleFile = ./lib-helpers-eval.nix;
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra-context.json";
+    credentials.github = "forge-github";
+    extra.metadata.exampleFile = "${./lib-helpers-eval.nix}";
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra-nested-outpath.json";
+    credentials.github = "forge-github";
+    extra.metadata.outPath = "nested";
+  });
+  assert (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "valid-extra.json";
+    credentials.github = "forge-github";
+    extra = {
+      service = "forge";
+      flags = ["ro"];
+      count = 1;
+      enabled = true;
+      optional = null;
+    };
+  })
+  != null;
   assert creds.mkLoadCredentials {
     b = "/run/b";
     a = "/run/a";

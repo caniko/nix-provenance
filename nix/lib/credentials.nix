@@ -218,10 +218,27 @@
       (lib.optionalAttrs (environment != {}) {inherit environment;})
     ];
 
+  isPlainJsonValue = value:
+    value
+    == null
+    || builtins.isBool value
+    || builtins.isInt value
+    || builtins.isFloat value
+    || (builtins.isString value && !(builtins.hasContext value))
+    || (builtins.isList value && lib.all isPlainJsonValue value)
+    || (
+      builtins.isAttrs value
+      && !(value ? outPath)
+      && !(value ? __toString)
+      && lib.all isPlainJsonValue (builtins.attrValues value)
+    );
+
   # Public JSON manifest mapping logical keys to systemd credential basenames.
   # Validates that `name`, keys, and values are safe literal identifiers (never
-  # runtime secret paths or Nix path literals) and prevents `extra` from
-  # overriding reserved `schemaVersion` or `credentials` fields.
+  # runtime secret paths, Nix path literals, or Nix coercion keys `outPath`/
+  # `__toString`), restricts `extra` recursively to plain JSON data without
+  # string context, and prevents `extra` from overriding `schemaVersion` or
+  # `credentials`.
   mkCredentialManifest = {
     pkgs,
     name,
@@ -229,14 +246,14 @@
     schemaVersion ? 1,
     extra ? {},
   }:
-    if !isSafeName name
+    if !(isSafeName name && !(builtins.hasContext name))
     then throw "credentials.mkCredentialManifest: manifest name '${toString name}' must be a safe literal filename."
     else if !(builtins.isInt schemaVersion && schemaVersion >= 1)
     then throw "credentials.mkCredentialManifest: schemaVersion must be a positive integer."
-    else if !(builtins.isAttrs credentials && lib.all isSafeName (builtins.attrNames credentials) && lib.all isSafeName (builtins.attrValues credentials))
-    then throw "credentials.mkCredentialManifest: credentials must map safe names to literal safe credential basenames (never paths or secrets)."
-    else if !(builtins.isAttrs extra && !(extra ? schemaVersion) && !(extra ? credentials))
-    then throw "credentials.mkCredentialManifest: extra must be an attrset that does not override reserved schemaVersion or credentials fields."
+    else if !(builtins.isAttrs credentials && !(credentials ? outPath) && !(credentials ? __toString) && lib.all isSafeName (builtins.attrNames credentials) && lib.all (v: isSafeName v && !(builtins.hasContext v)) (builtins.attrValues credentials))
+    then throw "credentials.mkCredentialManifest: credentials must map safe non-coercion names to literal safe credential basenames (never paths or secrets)."
+    else if !(builtins.isAttrs extra && !(extra ? schemaVersion) && !(extra ? credentials) && isPlainJsonValue extra)
+    then throw "credentials.mkCredentialManifest: extra must be plain JSON attrset data without paths, string context, Nix coercion keys (outPath/__toString), or reserved schemaVersion/credentials fields."
     else pkgs.writeText name (builtins.toJSON (extra // {inherit schemaVersion credentials;}));
 in {
   inherit

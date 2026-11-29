@@ -29,7 +29,7 @@ in
   then throw "mkTokenContract: '${name}' scopes must be a list of non-empty strings."
   else if !credentials.isLiteralRuntimePath tokenFile
   then throw "mkTokenContract: '${name}' tokenFile must be a literal absolute runtime path outside the Nix store."
-  else if !(readGroup == null || credentials.isSafeName readGroup)
+  else if !(readGroup == null || credentials.isSafeName readGroup || credentials.isSafeUser readGroup)
   then throw "mkTokenContract: '${name}' readGroup must be null or a safe group name."
   else {
     schemaVersion = 1;
