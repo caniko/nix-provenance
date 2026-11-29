@@ -1,0 +1,222 @@
+diff --git a/server/src/commands/index.ts b/server/src/commands/index.ts
+index 17f543e..7d6e219 100644
+--- a/server/src/commands/index.ts
++++ b/server/src/commands/index.ts
+@@ -8,6 +8,7 @@ import {
+ } from 'src/commands/media-location.command.js';
+ import { DisableOAuthLogin, EnableOAuthLogin } from 'src/commands/oauth-login.js';
+ import { DisablePasswordLoginCommand, EnablePasswordLoginCommand } from 'src/commands/password-login.js';
++import { ProvisionTokenCommand } from 'src/commands/provision-token.command.js';
+ import { PromptPasswordResetQuestions, ResetAdminPasswordCommand } from 'src/commands/reset-admin-password.command.js';
+ import { SchemaCheck } from 'src/commands/schema-check.js';
+ import { VersionCommand } from 'src/commands/version.command.js';
+@@ -24,6 +25,7 @@ export const commandsAndQuestions = [
+   DisableOAuthLogin,
+   ListUsersCommand,
+   VersionCommand,
++  ProvisionTokenCommand,
+   GrantAdminCommand,
+   RevokeAdminCommand,
+   ChangeMediaLocationCommand,
+diff --git a/server/src/commands/provision-token.command.ts b/server/src/commands/provision-token.command.ts
+new file mode 100644
+index 0000000..5f881b2
+--- /dev/null
++++ b/server/src/commands/provision-token.command.ts
+@@ -0,0 +1,49 @@
++import { Command, CommandRunner, Option } from 'nest-commander';
++import { CliService } from 'src/services/cli.service.js';
++
++type ProvisionTokenOptions = {
++  ttl?: number;
++  email?: string;
++};
++
++@Command({
++  name: 'provision-token',
++  description: 'Mint a short-lived session token (the admin, or --email) for local declarative provisioning',
++})
++export class ProvisionTokenCommand extends CommandRunner {
++  constructor(private service: CliService) {
++    super();
++  }
++
++  async run(_passedParams: string[], options?: ProvisionTokenOptions): Promise<void> {
++    try {
++      const token = await this.service.createProvisionToken(options?.ttl ?? 300, options?.email);
++      process.stdout.write(`${token}\n`);
++    } catch (error) {
++      console.error(error);
++      console.error('Unable to create provision token');
++      process.exitCode = 1;
++    }
++  }
++
++  @Option({
++    flags: '--ttl <seconds>',
++    description: 'Token lifetime in seconds',
++    defaultValue: 300,
++  })
++  parseTtl(value: string): number {
++    const ttl = Number.parseInt(value, 10);
++    if (!Number.isSafeInteger(ttl) || ttl <= 0 || ttl > 3600) {
++      throw new Error('--ttl must be an integer between 1 and 3600 seconds');
++    }
++    return ttl;
++  }
++
++  @Option({
++    flags: '--email <email>',
++    description: 'Mint the session for this user instead of the admin',
++  })
++  parseEmail(value: string): string {
++    return value;
++  }
++}
+diff --git a/server/src/dtos/user.dto.spec.ts b/server/src/dtos/user.dto.spec.ts
+index 459e85b..fda95bf 100644
+--- a/server/src/dtos/user.dto.spec.ts
++++ b/server/src/dtos/user.dto.spec.ts
+@@ -26,6 +26,12 @@ describe('create user DTO', () => {
+       name: 'name',
+     });
+     expect(result.success).toBe(true);
++
++    const passwordlessResult = UserAdminCreateSchema.safeParse({
++      email: 'oauth@email.com',
++      name: 'OAuth User',
++    });
++    expect(passwordlessResult.success).toBe(true);
+   });
+ 
+   it('validates invalid email type', () => {
+diff --git a/server/src/dtos/user.dto.ts b/server/src/dtos/user.dto.ts
+index fa237e8..eeac976 100644
+--- a/server/src/dtos/user.dto.ts
++++ b/server/src/dtos/user.dto.ts
+@@ -78,7 +78,7 @@ export class UserAdminSearchDto extends createZodDto(UserAdminSearchSchema) {}
+ export const UserAdminCreateSchema = z
+   .object({
+     email: toEmail.describe('User email'),
+-    password: z.string().describe('User password'),
++    password: z.string().optional().describe('User password. Optional when OAuth is enabled'),
+     name: z.string().describe('User name'),
+     avatarColor: UserAvatarColorSchema.nullish(),
+     pinCode: z.string().regex(pinCodeRegex).nullable().optional().describe('PIN code').meta({ example: '123456' }),
+diff --git a/server/src/services/cli.service.spec.ts b/server/src/services/cli.service.spec.ts
+index 4f948a4..0818286 100644
+--- a/server/src/services/cli.service.spec.ts
++++ b/server/src/services/cli.service.spec.ts
+@@ -21,6 +21,60 @@ describe(CliService.name, () => {
+     });
+   });
+ 
++  describe('createProvisionToken', () => {
++    it('should only work when there is an admin account', async () => {
++      mocks.user.getAdmin.mockResolvedValue(void 0);
++      await expect(sut.createProvisionToken(300)).rejects.toThrowError('Admin account does not exist');
++      expect(mocks.session.create).not.toHaveBeenCalled();
++    });
++
++    it('should create a short-lived admin session token', async () => {
++      const admin = UserFactory.create({ isAdmin: true });
++      mocks.user.getAdmin.mockResolvedValue(admin);
++      mocks.crypto.randomBytesAsText.mockReturnValue('raw-provision-token');
++
++      await expect(sut.createProvisionToken(300)).resolves.toEqual('raw-provision-token');
++
++      expect(mocks.session.create).toHaveBeenCalledWith(
++        expect.objectContaining({
++          token: Buffer.from('raw-provision-token (hashed)'),
++          userId: admin.id,
++          deviceOS: 'immich-admin',
++          deviceType: 'immich-provision',
++          appVersion: null,
++          parentId: null,
++          expiresAt: expect.any(Date),
++        }),
++      );
++    });
++
++    it('should mint the session for the user with --email', async () => {
++      const user = UserFactory.create({ email: 'owner@immich.cloud' });
++      mocks.user.getByEmail.mockResolvedValue(user);
++      mocks.crypto.randomBytesAsText.mockReturnValue('raw-provision-token');
++
++      await expect(sut.createProvisionToken(300, ' Owner@Immich.cloud ')).resolves.toEqual('raw-provision-token');
++
++      expect(mocks.user.getByEmail).toHaveBeenCalledWith('owner@immich.cloud');
++      expect(mocks.user.getAdmin).not.toHaveBeenCalled();
++      expect(mocks.session.create).toHaveBeenCalledWith(expect.objectContaining({ userId: user.id }));
++    });
++
++    it('should refuse an empty --email instead of using the admin', async () => {
++      await expect(sut.createProvisionToken(300, ' ')).rejects.toThrowError('Provision token email must not be empty');
++      expect(mocks.user.getAdmin).not.toHaveBeenCalled();
++      expect(mocks.session.create).not.toHaveBeenCalled();
++    });
++
++    it('should fail when the --email user does not exist', async () => {
++      mocks.user.getByEmail.mockResolvedValue(void 0);
++      await expect(sut.createProvisionToken(300, 'missing@immich.cloud')).rejects.toThrowError(
++        'User missing@immich.cloud does not exist',
++      );
++      expect(mocks.session.create).not.toHaveBeenCalled();
++    });
++  });
++
+   describe('resetAdminPassword', () => {
+     it('should only work when there is an admin account', async () => {
+       mocks.user.getAdmin.mockResolvedValue(void 0);
+diff --git a/server/src/services/cli.service.ts b/server/src/services/cli.service.ts
+index ca74a27..e97a943 100644
+--- a/server/src/services/cli.service.ts
++++ b/server/src/services/cli.service.ts
+@@ -1,5 +1,6 @@
+ import { schemaDiff } from '@immich/sql-tools';
+ import { Injectable } from '@nestjs/common';
++import { DateTime } from 'luxon';
+ import { isAbsolute, join } from 'node:path';
+ import { SALT_ROUNDS } from 'src/constants.js';
+ import { MaintenanceAuthDto } from 'src/dtos/maintenance.dto.js';
+@@ -57,6 +58,40 @@ export class CliService extends BaseService {
+     return users.map((user) => mapUserAdmin(user));
+   }
+ 
++  async createProvisionToken(ttlSeconds: number, email?: string): Promise<string> {
++    if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > 3600) {
++      throw new Error('Provision token TTL must be an integer between 1 and 3600 seconds');
++    }
++
++    // An explicit email mints the session for that user, so declared API keys
++    // can belong to whoever owns the library instead of an arbitrary admin.
++    // Normalize like Immich stores emails; an explicit but empty email must not
++    // fall back to the admin.
++    const owner = email?.trim().toLowerCase();
++    if (owner === '') {
++      throw new Error('Provision token email must not be empty');
++    }
++    const user =
++      owner === undefined ? await this.userRepository.getAdmin() : await this.userRepository.getByEmail(owner);
++    if (!user) {
++      throw new Error(owner === undefined ? 'Admin account does not exist' : `User ${owner} does not exist`);
++    }
++
++    const token = this.cryptoRepository.randomBytesAsText(32);
++    const hashed = this.cryptoRepository.hashSha256(token);
++    await this.sessionRepository.create({
++      token: hashed,
++      userId: user.id,
++      parentId: null,
++      deviceOS: 'immich-admin',
++      deviceType: 'immich-provision',
++      appVersion: null,
++      expiresAt: DateTime.now().plus({ seconds: ttlSeconds }).toJSDate(),
++    });
++
++    return token;
++  }
++
+   async resetAdminPassword(
+     ask: (admin: UserAdminResponseDto) => Promise<{ newPassword: string | undefined; invalidateSessions: boolean }>,
+   ) {

@@ -136,7 +136,7 @@
     specialArgs = {inherit pkgs;};
   };
 
-  immichPatch = ../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token.patch;
+  immichPatch = self.lib.immich.provisionTokenPatchFor pkgs.immich.version;
 in
   lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     inherit (packages) proton-vpn-auth;
@@ -684,10 +684,7 @@ in
           ! grep -Fq 'super-secret-token' ${result.manifestFile}
           touch $out
         '';
-    roborev-credentials-module-eval = let
-      result = import ./modules/test/roborev-credentials-eval.nix {inherit pkgs;};
-    in
-      assert result.pass; pkgs.writeText "roborev-credentials-module-eval.json" result.manifest;
+    lib-helpers-eval = import ./modules/test/lib-helpers-eval.nix {inherit pkgs self;};
     claude-code-home-module-eval = assert (import ./modules/test/claude-code-home-eval.nix {inherit pkgs;}).pass;
       pkgs.writeText "claude-code-home-module-eval" "ok";
     t3code-credentials-module-eval = let
@@ -952,12 +949,41 @@ in
       '';
 
     vikunja-module-eval = let
-      serviceConfig = builtins.toJSON vikunjaEval.config.systemd.services.vikunja-oidc-env.serviceConfig;
+      oidcSvc = vikunjaEval.config.systemd.services.vikunja-oidc-env;
+      mailerSvc = vikunjaEval.config.systemd.services.vikunja-mailer-env;
+      vikunjaSvc = vikunjaEval.config.systemd.services.vikunja;
+      failed = c: lib.filter (m: lib.hasPrefix "services.vikunja.mailer" m) (map (a: a.message) (lib.filter (a: !a.assertion) c.assertions));
+      ext = m: vikunjaEval.extendModules {modules = [m];};
+      storePassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce "/nix/store/x-smtp-pw";};
+      missingPassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce null;};
+      badUsername = ext {services.vikunja.mailer.username = lib.mkForce "bad\nuser";};
+      mailerScript = pkgs.writeShellScript "vikunja-mailer-env-test" (
+        builtins.replaceStrings ["/run/vikunja-mailer/env"] ["$TEST_OUT_ENV"] mailerSvc.script
+      );
     in
-      runCommand "vikunja-module-eval" {} ''
-        test -n ${lib.escapeShellArg serviceConfig}
-        touch $out
-      '';
+      assert failed vikunjaEval.config == [];
+      assert failed storePassword.config != [];
+      assert failed missingPassword.config != [];
+      assert failed badUsername.config != [];
+      assert builtins.elem "/run/vikunja-mailer/env" vikunjaEval.config.services.vikunja.environmentFiles;
+      assert vikunjaEval.config.services.vikunja.mailer.environmentFile == "/run/vikunja-mailer/env";
+      assert builtins.elem "vikunja-mailer-env.service" vikunjaSvc.after;
+      assert builtins.elem "vikunja-mailer-env.service" vikunjaSvc.requires;
+      assert mailerSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
+        runCommand "vikunja-module-eval" {nativeBuildInputs = [pkgs.coreutils];} ''
+          test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
+          # Script reads only from $CREDENTIALS_DIRECTORY, never the raw agenix path.
+          ! grep -Fq '/run/agenix/vikunja-smtp-password' ${mailerScript}
+          mkdir -p "$TMPDIR/creds" "$TMPDIR/out"
+          printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
+          CREDENTIALS_DIRECTORY="$TMPDIR/creds" TEST_OUT_ENV="$TMPDIR/out/env" ${mailerScript}
+          grep -Fxq 'VIKUNJA_MAILER_USERNAME=noreply@example.com' "$TMPDIR/out/env"
+          grep -Fxq 'VIKUNJA_MAILER_PASSWORD=smtp-secret-value' "$TMPDIR/out/env"
+          # Empty password file must fail closed.
+          printf '\n' > "$TMPDIR/creds/mailer-password"
+          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" TEST_OUT_ENV="$TMPDIR/out/env" ${mailerScript}
+          touch $out
+        '';
 
     ntfy-module-eval = let
       cfg = ntfyEval.config;
@@ -975,31 +1001,38 @@ in
       ntfyOpenEval = ext {services.ntfy-sh.settings.auth-default-access = lib.mkForce "read-write";};
       ntfyNullEval = builtins.tryEval (builtins.deepSeq (ext (pwPath null)).config.services.ntfy-sh.provision.users.can.passwordFile null);
       ntfyPathEval = builtins.tryEval (builtins.deepSeq (ext (pwPath ./ntfy-eval-secret)).config.services.ntfy-sh.provision.users.can.passwordFile null);
+      ntfyAgeGenEval = ext ({lib, ...}: {
+        options.age.generators = lib.mkOption {
+          type = lib.types.attrsOf lib.types.anything;
+          default = {};
+        };
+      });
       svc = cfg.systemd.services.ntfy-sh-credentials;
       json = builtins.toJSON;
       inherit (svc) script;
     in
-      runCommand "ntfy-module-eval" {} ''
-        # generated env file comes last so its credentials win
-        test ${lib.escapeShellArg (json cfg.systemd.services.ntfy-sh.serviceConfig.EnvironmentFile)} = '["/run/agenix/ntfy-extra","/run/ntfy-sh-provision/env"]'
-        test ${lib.escapeShellArg cfg.services.ntfy-sh.settings.auth-default-access} = deny-all
-        test ${lib.escapeShellArg (json (failed cfg))} = '[]'
-        # store-backed or relative secret files and open anonymous access are rejected
-        test ${lib.escapeShellArg (json (failed ntfyStoreEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyNameEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyEmptyAuthEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyOpenEval.config))} != '[]'
-        # null and Nix path values fail the option type
-        test ${lib.escapeShellArg (json ntfyNullEval.success)} = false
-        test ${lib.escapeShellArg (json ntfyPathEval.success)} = false
-        printf '%s\n' ${lib.escapeShellArg (json cfg.services.ntfy-sh.settings.auth-access)} | grep -q 'syndb-publisher:syndb-alerts:wo'
-        printf '%s\n' ${lib.escapeShellArg (json svc.serviceConfig.LoadCredential)} | grep -q '/run/agenix/ntfy-can'
-        printf '%s\n' ${lib.escapeShellArg (json svc.before)} | grep -q 'ntfy-sh.service'
-        # plaintext never in the store: the script only references runtime credential paths
-        grep -q '/run/credentials/ntfy-sh-credentials.service/' ${pkgs.writeText "ntfy-script" script}
-        ! grep -q '/run/agenix' ${pkgs.writeText "ntfy-script" script}
-        touch $out
-      '';
+      assert ntfyAgeGenEval.config.age.generators ? ntfy-token;
+        runCommand "ntfy-module-eval" {} ''
+          # generated env file comes last so its credentials win
+          test ${lib.escapeShellArg (json cfg.systemd.services.ntfy-sh.serviceConfig.EnvironmentFile)} = '["/run/agenix/ntfy-extra","/run/ntfy-sh-provision/env"]'
+          test ${lib.escapeShellArg cfg.services.ntfy-sh.settings.auth-default-access} = deny-all
+          test ${lib.escapeShellArg (json (failed cfg))} = '[]'
+          # store-backed or relative secret files and open anonymous access are rejected
+          test ${lib.escapeShellArg (json (failed ntfyStoreEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyNameEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyEmptyAuthEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyOpenEval.config))} != '[]'
+          # null and Nix path values fail the option type
+          test ${lib.escapeShellArg (json ntfyNullEval.success)} = false
+          test ${lib.escapeShellArg (json ntfyPathEval.success)} = false
+          printf '%s\n' ${lib.escapeShellArg (json cfg.services.ntfy-sh.settings.auth-access)} | grep -q 'syndb-publisher:syndb-alerts:wo'
+          printf '%s\n' ${lib.escapeShellArg (json svc.serviceConfig.LoadCredential)} | grep -q '/run/agenix/ntfy-can'
+          printf '%s\n' ${lib.escapeShellArg (json svc.before)} | grep -q 'ntfy-sh.service'
+          # plaintext never in the store: the script only references runtime credential paths
+          grep -q '/run/credentials/ntfy-sh-credentials.service/' ${pkgs.writeText "ntfy-script" script}
+          ! grep -q '/run/agenix' ${pkgs.writeText "ntfy-script" script}
+          touch $out
+        '';
 
     ntfy-env-builder = let
       hostile = "a$(touch /build/x)`touch /build/x`'\"";
@@ -1205,6 +1238,7 @@ in
 
     stalwart016-proxy-eval = import ./modules/test/stalwart016-proxy-eval.nix {inherit pkgs self;};
     stalwart016-peer-eval = import ./modules/test/stalwart016-peer-eval.nix {inherit pkgs self;};
+    stalwart016-oidc-eval = import ./modules/test/stalwart016-oidc-eval.nix {inherit pkgs nixpkgs self;};
 
     # Only email-provisioned users reach the CLI state, in the snake_case
     # subset identity-cli reads.

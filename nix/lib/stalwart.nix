@@ -2,11 +2,15 @@
   # 0.16 registry SET fields serialise as objects `{ "<value>" = true; }`, not JSON
   # arrays (verified against the 0.16.7 binary in phase 06; arrays are rejected).
   toSet = xs: lib.genAttrs xs (_: true);
-in {
+  credentialPath = name: "/run/credentials/stalwart.service/${name}";
   mkBindSecretFile = filePath: {
     "@type" = "File";
     inherit filePath;
   };
+in {
+  inherit credentialPath mkBindSecretFile;
+
+  mkCredentialSecret = name: mkBindSecretFile (credentialPath name);
 
   mkBindSecretEnv = variableName: {
     "@type" = "EnvironmentVariable";
@@ -94,6 +98,41 @@ in {
       tokenFile
       ;
   };
+
+  # Emit a Stalwart 0.16 OIDC Directory registry object (`@type = "Oidc"`).
+  # `requireScopes` is encoded as a 0.16 SET object (`{ "<scope>" = true; }`).
+  oidcDirectory = {
+    issuerUrl,
+    description ? "OIDC directory",
+    requireAudience ? null,
+    requireScopes ? ["openid" "email"],
+    claimUsername ? "email",
+    claimName ? "name",
+    claimGroups ? null,
+  }:
+    {
+      "@type" = "Oidc";
+      inherit
+        description
+        issuerUrl
+        claimUsername
+        claimName
+        claimGroups
+        ;
+      requireScopes = toSet requireScopes;
+    }
+    // lib.optionalAttrs (requireAudience != null) {inherit requireAudience;};
+
+  # Emit a Stalwart 0.16 OidcProvider registry update value.
+  oidcProvider = {
+    encryptionKey ? null,
+    anonymousClientRegistration ? false,
+    requireClientRegistration ? true,
+  }:
+    {
+      inherit anonymousClientRegistration requireClientRegistration;
+    }
+    // lib.optionalAttrs (encryptionKey != null) {inherit encryptionKey;};
 
   # Emit a Domain.dkimManagement block for the registry apply format.
   # When set on a Domain along with dnsManagement=Automatic and

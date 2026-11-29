@@ -1,0 +1,380 @@
+{
+  pkgs,
+  self,
+}: let
+  inherit (pkgs) lib;
+  creds = self.lib.credentials;
+  extApp = self.lib.externalApp;
+  oauth = self.lib.oauth;
+  adapter = self.lib.adapter;
+  swlib = self.lib.stalwart;
+  immichLib = self.lib.immich;
+  ntfyLib = self.lib.ntfy;
+
+  fails = expr: !(builtins.tryEval (builtins.deepSeq expr true)).success;
+
+  # ---- lib.credentials -----------------------------------------------------
+  mockServices = {
+    "worker@" = {
+      serviceConfig = {
+        ExecStart = "/bin/worker";
+        User = "%i";
+      };
+    };
+    "worker@alice".serviceConfig.ExecStart = "/bin/worker --user alice";
+    "worker@bob".serviceConfig = {
+      ExecStart = "/bin/worker --user bob";
+      User = "other";
+    };
+    "provenance-oauth-alice-openai".serviceConfig.ExecStart = "/bin/oauth";
+    "agenix-install-secrets".serviceConfig.ExecStart = "/bin/agenix-install";
+    "agenix-chown".serviceConfig.ExecStart = "/bin/agenix-chown";
+  };
+
+  unitOrdering = creds.mkUnitOrdering {
+    services = mockServices;
+    hasRuntimeSecrets = true;
+    oauthUnit = "provenance-oauth-alice-openai";
+  };
+
+  unitBinding = creds.mkUnitBinding {
+    services = mockServices;
+    credentials.api-token = "/run/agenix/alice-api-token";
+    environment.API_TOKEN_FILE = creds.credentialDirPath "api-token";
+    oauthUnit = "provenance-oauth-alice-openai.service";
+  };
+
+  manifest = creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "test-credentials-manifest.json";
+    credentials.github = "forge-github";
+  };
+
+  # ---- lib.mkTokenContract -------------------------------------------------
+  validContract = self.lib.mkTokenContract {
+    name = "nexus-api";
+    issuer = "https://auth.example.test/oauth2/openid/nexus";
+    audience = "nexus";
+    principal = "svc-nexus";
+    scopes = ["openid" "api.read" "api.read"];
+    tokenFile = "/run/agenix/nexus-api-token";
+    readGroup = "nexus-readers";
+  };
+
+  listAudContract = self.lib.mkTokenContract {
+    name = "multi-aud";
+    issuer = "https://auth.example.test";
+    audience = ["a" "b"];
+    principal = "svc-multi";
+    tokenFile = "/run/secrets/multi";
+  };
+
+  # ---- lib.externalApp -----------------------------------------------------
+  rauthySpec = {
+    backend = "rauthy";
+    displayName = "Demo App";
+    loginUrl = "https://demo.example.test/login";
+    accessGroup = "demo-users";
+    redirectUris = ["https://demo.example.test/callback"];
+    postLogoutRedirectUris = ["https://demo.example.test/"];
+    allowedOrigins = ["https://demo.example.test"];
+    mailServerConfigured = true;
+    users = {
+      alice = {
+        email = "alice@example.test";
+        displayName = "Alice Example";
+        credential = adapter.kanidmLogin;
+      };
+      bob = {
+        email = "bob@example.test";
+        credential = adapter.passwordInitByEmail {};
+      };
+    };
+  };
+
+  kanidmSpec = {
+    backend = "kanidm";
+    displayName = "Internal App";
+    confidential = true;
+    redirectUris = ["https://internal.example.test/cb"];
+    basicSecretFile = "/run/secrets/internal-basic";
+    users.carol = {
+      email = "carol@example.test";
+      manageProfile = false;
+      credential = adapter.kanidmLogin;
+    };
+  };
+
+  rauthyClient = extApp.mkRauthyClient "demo" rauthySpec;
+  kanidmClient = extApp.mkKanidmClient "internal" kanidmSpec;
+  rauthySingle = extApp.mkRauthyApp "demo" rauthySpec;
+  kanidmSingle = extApp.mkKanidmApp "internal" kanidmSpec;
+  translated = extApp.translate {
+    demo = rauthySpec;
+    internal = kanidmSpec;
+    disabled-app = {
+      enable = false;
+      backend = "rauthy";
+      redirectUris = [];
+    };
+  };
+  invalidAssertions = extApp.mkAssertions {
+    bad-kanidm = {
+      backend = "kanidm";
+      confidential = true;
+      redirectUris = [];
+      users.x = {
+        email = "x@example.test";
+        credential = adapter.passwordInitByEmail {};
+      };
+    };
+  };
+  unackedWarnings = extApp.mkWarnings {
+    unacked = rauthySpec // {mailServerConfigured = false;};
+  };
+
+  # ---- lib.oauth -----------------------------------------------------------
+  oauthManifest = oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = "work";
+    recoveryRecipients = ["age1example"];
+  };
+  oauthManifestFile = oauth.mkEnrollmentManifestFile pkgs {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = "work";
+    recoveryRecipients = ["age1example"];
+  };
+  t3Manifest = oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/var/lib/t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.test/"];
+      }
+    ];
+  };
+  t3ManifestFile = oauth.mkT3EnrollmentManifestFile pkgs {
+    user = "alice";
+    baseDir = "/var/lib/t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.test/"];
+      }
+    ];
+  };
+
+  # ---- lib.immich ----------------------------------------------------------
+  fakeImmich = version: {
+    inherit version;
+    overrideAttrs = fn: let
+      res = fn {
+        inherit version;
+        patches = [];
+      };
+    in
+      res;
+  };
+
+  # ---- lib.stalwart --------------------------------------------------------
+  swOidcDir = swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    description = "Kanidm Stalwart WebUI";
+    requireAudience = "stalwart-webui";
+  };
+  swOidcProv = swlib.oidcProvider {
+    encryptionKey = swlib.mkCredentialSecret "internal_oauth_key";
+  };
+in
+  # Retired roborevCredentials must no longer be exported.
+  assert !(self.nixosModules ? roborevCredentials);
+  # lib.credentials checks
+  assert creds.isLiteralRuntimePath "/run/agenix/token";
+  assert lib.all (p: !(creds.isLiteralRuntimePath p)) [
+    "/nix/store/secret"
+    "/nix/store"
+    "/"
+    "/run/../secret"
+    "/run/./secret"
+    "/run//token"
+    "/run/%d/token"
+    "/run/token:other"
+    "/run/token\\other"
+    "relative"
+    "/run/secret\nother"
+  ];
+  assert creds.isPublicManifestPath "/nix/store/abc-manifest.json";
+  assert creds.isPublicManifestPath manifest;
+  assert !(creds.isPublicManifestPath "/etc/%d/bad.json");
+  assert creds.isSafeUser "alice" && !(creds.isSafeUser "Alice") && !(creds.isSafeUser "alice@host");
+  assert creds.isSafeName "my-cred_1.0" && !(creds.isSafeName "..") && !(creds.isSafeName "bad/name");
+  assert creds.hasService mockServices "worker@";
+  assert creds.hasExecStart mockServices "worker@alice";
+  assert creds.isTemplateOwned {
+    services = mockServices;
+    template = "worker@";
+  };
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "worker@alice";
+    user = "alice";
+  };
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "worker@bob";
+    user = "bob";
+  });
+  assert creds.mkLoadCredential "api" "/run/agenix/api" == "api:/run/agenix/api";
+  assert creds.mkLoadCredentials {
+    b = "/run/b";
+    a = "/run/a";
+  }
+  == ["a:/run/a" "b:/run/b"];
+  assert creds.runtimePath "svc" "tok" == "/run/credentials/svc.service/tok";
+  assert creds.credentialDirPath "tok" == "%d/tok";
+  assert creds.materializationUnits mockServices == ["agenix-install-secrets.service" "agenix-chown.service"];
+  assert unitOrdering.after == ["agenix-install-secrets.service" "agenix-chown.service" "provenance-oauth-alice-openai.service"];
+  assert unitOrdering.wants == ["provenance-oauth-alice-openai.service"];
+  assert unitOrdering.requires == ["agenix-install-secrets.service" "agenix-chown.service"];
+  assert unitBinding._type == "merge";
+  # lib.mkTokenContract checks
+  assert validContract
+  == {
+    schemaVersion = 1;
+    name = "nexus-api";
+    issuer = "https://auth.example.test/oauth2/openid/nexus";
+    audience = "nexus";
+    principal = "svc-nexus";
+    scopes = ["openid" "api.read"];
+    tokenFile = "/run/agenix/nexus-api-token";
+    readGroup = "nexus-readers";
+  };
+  assert listAudContract.audience == ["a" "b"] && listAudContract.readGroup == null && listAudContract.scopes == [];
+  assert fails (self.lib.mkTokenContract {
+    name = "bad/name";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "store-tok";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/nix/store/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "empty-iss";
+    issuer = "";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "empty-aud";
+    issuer = "https://auth.example.test";
+    audience = [];
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "bad-group";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+    readGroup = "../root";
+  });
+  # lib.externalApp checks
+  assert extApp.kanidmGroupOf "foo" {} == "foo-users";
+  assert extApp.kanidmGroupOf "foo" {accessGroup = "custom";} == "custom";
+  assert rauthyClient.name == "Demo App" && rauthyClient.enablePkce && rauthyClient.defaultScopes == rauthyClient.scopes;
+  assert kanidmClient.displayName == "Internal App" && !kanidmClient.public && kanidmClient.basicSecretFile == "/run/secrets/internal-basic";
+  assert rauthySingle.clients ? demo && rauthySingle.users ? "alice@example.test" && rauthySingle.groups ? demo-users;
+  assert kanidmSingle.systems.oauth2 ? internal && kanidmSingle.persons == {} && kanidmSingle.groups.internal-users.members == ["carol"];
+  assert lib.all (a: a.assertion) translated.assertions;
+  assert translated.warnings == [];
+  assert translated.rauthy.clients ? demo && !(translated.rauthy.clients ? disabled-app);
+  assert translated.kanidm.systems.oauth2 ? internal;
+  assert builtins.length (lib.filter (a: !a.assertion) invalidAssertions) == 3;
+  assert builtins.length unackedWarnings == 1;
+  # lib.oauth checks
+  assert oauth.isValidEnrollmentId "work-1" && !(oauth.isValidEnrollmentId "Bad_ID");
+  assert oauth.isValidProviderProfile "openai" "opencode" && oauth.isValidProviderProfile "google" "antigravity";
+  assert !(oauth.isValidProviderProfile "openai" "drive");
+  assert oauth.unitName "alice" "work" == "provenance-oauth-alice-work";
+  assert oauth.stateDirectory "alice" "work" == "/var/lib/provenance-oauth-alice-work";
+  assert oauthManifest
+  == {
+    version = 1;
+    target = {
+      host = "atlas";
+      user = "alice";
+      provider = "openai";
+      profile = "opencode";
+      account = "default";
+      enrollment = "work";
+    };
+    stateDirectory = "/var/lib/provenance-oauth-alice-work";
+    recoveryRecipients = ["age1example"];
+  };
+  assert t3Manifest.user == "alice" && (builtins.head t3Manifest.peers).environmentId == "env_atlas";
+  # lib.immich checks
+  assert immichLib.provisionTokenPatch == immichLib.provisionTokenPatches.v3_1;
+  assert immichLib.provisionTokenPatchFor "3.1.0" == immichLib.provisionTokenPatches.v3_1;
+  assert immichLib.provisionTokenPatchFor "3.2.2" == immichLib.provisionTokenPatches.v3_2;
+  assert (immichLib.patchPackage (fakeImmich "3.1.0")).patches == [immichLib.provisionTokenPatches.v3_1];
+  assert (immichLib.patchPackage (fakeImmich "3.2.2")).patches == [immichLib.provisionTokenPatches.v3_2];
+  # lib.stalwart checks
+  assert swlib.credentialPath "internal_oauth_key" == "/run/credentials/stalwart.service/internal_oauth_key";
+  assert swlib.mkCredentialSecret "internal_oauth_key"
+  == {
+    "@type" = "File";
+    filePath = "/run/credentials/stalwart.service/internal_oauth_key";
+  };
+  assert swOidcDir
+  == {
+    "@type" = "Oidc";
+    description = "Kanidm Stalwart WebUI";
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    requireScopes = {
+      openid = true;
+      email = true;
+    };
+    claimUsername = "email";
+    claimName = "name";
+    claimGroups = null;
+  };
+  assert swOidcProv
+  == {
+    anonymousClientRegistration = false;
+    requireClientRegistration = true;
+    encryptionKey = {
+      "@type" = "File";
+      filePath = "/run/credentials/stalwart.service/internal_oauth_key";
+    };
+  };
+    pkgs.runCommand "lib-helpers-eval" {nativeBuildInputs = [pkgs.jq pkgs.gnugrep];} ''
+      jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null
+      jq -e '.version == 1 and .target.enrollment == "work"' ${oauthManifestFile} > /dev/null
+      jq -e '.user == "alice" and .peers[0].environmentId == "env_atlas"' ${t3ManifestFile} > /dev/null
+      test -f ${immichLib.provisionTokenPatches.v3_1}
+      test -f ${immichLib.provisionTokenPatches.v3_2}
+      grep -Fq 'provision-token.command.js' ${immichLib.provisionTokenPatches.v3_2}
+      # Execute lib.ntfy.tokenGenerator under strict bash -euo pipefail.
+      token="$(bash -euo pipefail -c ${lib.escapeShellArg (ntfyLib.tokenGenerator {inherit pkgs;})})"
+      printf '%s' "$token" | grep -Eq ${lib.escapeShellArg ntfyLib.tokenPattern} \
+        || { echo "ntfy tokenGenerator emitted invalid token: $token" >&2; exit 1; }
+      touch "$out"
+    ''

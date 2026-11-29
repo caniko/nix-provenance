@@ -13,8 +13,12 @@
   defaultCliPackage = pkgs.stalwart-cli;
   defaultProvisionPackage = lib.attrByPath ["packages" system "stalwart016-provision"] pkgs.stalwart016-provision self;
 
-  credentialPath = name: "/run/credentials/stalwart.service/${name}";
+  credentialPath = self.lib.stalwart.credentialPath;
+  creds = self.lib.credentials;
+  swlib = self.lib.stalwart;
   postgres = cfg.datastore.postgresql;
+  oidcDir = cfg.oidc.directory;
+  oidcProv = cfg.oidc.provider;
 
   octet = "(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
   proxyNetworkType = types.addCheck (types.strMatching "[0-9a-fA-F.:/]+") (value: let
@@ -115,6 +119,43 @@
     value = listenerCreateValue;
   };
 
+  oidcDirectoryOps = lib.optionals oidcDir.enable ([
+      {
+        "@type" = "upsert";
+        object = "Directory";
+        matchOn = ["description"];
+        value.${oidcDir.id} = swlib.oidcDirectory {
+          inherit
+            (oidcDir)
+            description
+            issuerUrl
+            requireAudience
+            requireScopes
+            claimUsername
+            claimName
+            claimGroups
+            ;
+        };
+      }
+    ]
+    ++ lib.optional oidcDir.setAuthenticationDirectory {
+      "@type" = "update";
+      object = "Authentication";
+      value.directoryId = "#${oidcDir.id}";
+    });
+
+  oidcProviderOps = lib.optional oidcProv.enable {
+    "@type" = "update";
+    object = "OidcProvider";
+    value = swlib.oidcProvider {
+      inherit (oidcProv) anonymousClientRegistration requireClientRegistration;
+      encryptionKey =
+        if oidcProv.encryptionKeyFile != null
+        then swlib.mkCredentialSecret oidcProv.encryptionKeyCredential
+        else null;
+    };
+  };
+
   oauthClientOps = lib.optional (cfg.oidc.clients != {}) {
     "@type" = "upsert";
     object = "OAuthClient";
@@ -129,7 +170,7 @@
       cfg.oidc.clients;
   };
 
-  generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oauthClientOps;
+  generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oidcDirectoryOps ++ oidcProviderOps ++ oauthClientOps;
   generatedPlanFile =
     pkgs.writeText "stalwart016-apply.ndjson"
     (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
@@ -151,6 +192,7 @@
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
     ++ lib.optional cfg.provision.enable "${cfg.recoveryAdmin.passwordCredential}:${cfg.recoveryAdmin.passwordFile}"
+    ++ lib.optional (oidcProv.enable && oidcProv.encryptionKeyFile != null) "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}"
     ++ lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentials;
 in {
   options.services.stalwart016 = {
@@ -189,33 +231,125 @@ in {
       description = "Public HTTPS URL used by OAuth clients and discovery consumers.";
     };
 
-    oidc.clients = mkOption {
-      type = types.attrsOf (types.submodule ({name, ...}: {
-        options = {
-          clientId = mkOption {
-            type = types.str;
-            default = name;
-            description = "Stable OAuth client_id presented to the authorization server.";
+    oidc = {
+      clients = mkOption {
+        type = types.attrsOf (types.submodule ({name, ...}: {
+          options = {
+            clientId = mkOption {
+              type = types.str;
+              default = name;
+              description = "Stable OAuth client_id presented to the authorization server.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = name;
+              description = "Administrative description shown for the OAuth client.";
+            };
+            redirectUris = mkOption {
+              type = types.listOf types.str;
+              default = [];
+              description = "Exact redirect URIs accepted for this public client.";
+            };
+            contacts = mkOption {
+              type = types.listOf types.str;
+              default = [];
+              description = "Administrative contact email addresses for the client.";
+            };
           };
-          description = mkOption {
-            type = types.str;
-            default = name;
-            description = "Administrative description shown for the OAuth client.";
-          };
-          redirectUris = mkOption {
-            type = types.listOf types.str;
-            default = [];
-            description = "Exact redirect URIs accepted for this public client.";
-          };
-          contacts = mkOption {
-            type = types.listOf types.str;
-            default = [];
-            description = "Administrative contact email addresses for the client.";
-          };
+        }));
+        default = {};
+        description = "Declarative Stalwart OAuth clients, reconciled by the recovery apply plan.";
+      };
+
+      directory = {
+        enable = mkEnableOption "Stalwart 0.16 OIDC authentication directory";
+
+        id = mkOption {
+          type = types.str;
+          default = "oidc";
+          example = "kanidm-oidc";
+          description = "Registry Directory key, also referenced as `#<id>` when setAuthenticationDirectory is enabled.";
         };
-      }));
-      default = {};
-      description = "Declarative Stalwart OAuth clients, reconciled by the recovery apply plan.";
+
+        description = mkOption {
+          type = types.str;
+          default = "OIDC directory";
+          example = "Kanidm Stalwart WebUI";
+          description = "Registry Directory description used as the upsert matchOn key.";
+        };
+
+        issuerUrl = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "https://auth.example.com/oauth2/openid/stalwart-webui";
+          description = "Upstream OIDC issuer URL.";
+        };
+
+        requireAudience = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "stalwart-webui";
+          description = "Expected OIDC audience claim; omitted when null.";
+        };
+
+        requireScopes = mkOption {
+          type = types.listOf types.str;
+          default = ["openid" "email"];
+          description = "OIDC scopes required by Stalwart (serialized as a 0.16 SET object).";
+        };
+
+        claimUsername = mkOption {
+          type = types.str;
+          default = "email";
+          description = "OIDC claim mapped to the Stalwart username.";
+        };
+
+        claimName = mkOption {
+          type = types.nullOr types.str;
+          default = "name";
+          description = "OIDC claim mapped to the display name.";
+        };
+
+        claimGroups = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "OIDC claim mapped to groups; null leaves group claims ignored.";
+        };
+
+        setAuthenticationDirectory = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Update Authentication.directoryId to `#<id>` after upserting the OIDC directory.";
+        };
+      };
+
+      provider = {
+        enable = mkEnableOption "Stalwart 0.16 OidcProvider registry settings";
+
+        anonymousClientRegistration = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Whether unauthenticated dynamic OAuth client registration is permitted.";
+        };
+
+        requireClientRegistration = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Whether OAuth clients must be explicitly registered.";
+        };
+
+        encryptionKeyFile = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "Literal absolute runtime path to the internal OAuth encryption key (never a Nix store path), loaded via systemd LoadCredential.";
+        };
+
+        encryptionKeyCredential = mkOption {
+          type = types.str;
+          default = "internal_oauth_key";
+          description = "LoadCredential name used for OidcProvider.encryptionKey.";
+        };
+      };
     };
 
     credentials = mkOption {
@@ -576,6 +710,22 @@ in {
       {
         assertion = postgres.passwordFile != null || !postgres.createLocally;
         message = "services.stalwart016.datastore.postgresql.createLocally requires passwordFile so the local role can use scram-sha-256 TCP auth.";
+      }
+      {
+        assertion = !oidcDir.enable || (oidcDir.issuerUrl != null && oidcDir.issuerUrl != "");
+        message = "services.stalwart016.oidc.directory.enable requires a non-empty issuerUrl.";
+      }
+      {
+        assertion = !oidcDir.enable || (creds.isSafeName oidcDir.id && oidcDir.description != "");
+        message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
+      }
+      {
+        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || creds.isLiteralRuntimePath oidcProv.encryptionKeyFile;
+        message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
+      }
+      {
+        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && !(cfg.credentials ? ${oidcProv.encryptionKeyCredential}));
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with services.stalwart016.credentials.";
       }
     ];
 

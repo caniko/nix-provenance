@@ -1,4 +1,25 @@
-{lib}: {
+{lib}: let
+  provisionTokenPatch = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token.patch;
+  provisionTokenPatches = {
+    v3_1 = provisionTokenPatch;
+    v3_2 = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token-3.2.patch;
+  };
+  provisionTokenPatchFor = version:
+    if lib.versionAtLeast version "3.2.0"
+    then provisionTokenPatches.v3_2
+    else provisionTokenPatches.v3_1;
+in {
+  inherit provisionTokenPatch provisionTokenPatches provisionTokenPatchFor;
+
+  # Override an Immich package derivation to include the matching
+  # trusted-local-provision-token patch for its upstream version.
+  patchPackage = immich:
+    immich.overrideAttrs (old: {
+      patches =
+        (old.patches or [])
+        ++ [(provisionTokenPatchFor (old.version or immich.version))];
+    });
+
   usersFromKanidmPersons = {
     persons,
     group ? "immich-users",

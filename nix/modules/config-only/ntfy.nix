@@ -1,13 +1,15 @@
 {self}: {
   config,
   lib,
+  options,
   pkgs,
   ...
 }: let
-  inherit (lib) mkEnableOption mkIf mkOption types;
+  inherit (lib) mkEnableOption mkIf mkMerge mkOption types;
   cfg = config.services.ntfy-sh.provision;
   ntfySh = config.services.ntfy-sh;
   pw = self.lib.passwords;
+  hasAgeGenerators = lib.hasAttrByPath ["age" "generators"] options;
   unit = "ntfy-sh-credentials";
   envFile = "/run/ntfy-sh-provision/env";
   tokenList = lib.concatLists (lib.mapAttrsToList (user: ts: lib.imap0 (i: t: t // {inherit user i;}) ts) cfg.tokens);
@@ -64,75 +66,80 @@ in {
     };
   };
 
-  config = mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = ntfySh.enable;
-        message = "services.ntfy-sh.provision requires services.ntfy-sh.enable = true.";
-      }
-      {
-        assertion = lib.hasPrefix "/" (ntfySh.settings.auth-file or "");
-        message = "services.ntfy-sh.provision requires services.ntfy-sh.settings.auth-file as a non-empty absolute path (ntfy creates no auth manager otherwise).";
-      }
-      {
-        assertion = lib.all (u: cfg.users ? ${u}) (lib.attrNames cfg.tokens);
-        message = "services.ntfy-sh.provision.tokens users must be declared in provision.users.";
-      }
-      {
-        assertion = lib.all (n: builtins.match "[A-Za-z0-9._-]+" n != null) (lib.attrNames cfg.users);
-        message = "services.ntfy-sh.provision.users names must match [A-Za-z0-9._-]+ (no ':' or ',').";
-      }
-      {
-        assertion = !(lib.any notRuntime secretFiles);
-        message = "services.ntfy-sh.provision password/token files must be absolute runtime paths outside ${builtins.storeDir}.";
-      }
-      {
-        assertion = ntfySh.settings.auth-default-access or null == "deny-all";
-        message = "services.ntfy-sh.provision requires settings.auth-default-access = \"deny-all\" (no anonymous access).";
-      }
-    ];
+  config = mkMerge [
+    (lib.optionalAttrs hasAgeGenerators {
+      age.generators.ntfy-token = lib.mkDefault self.lib.ntfy.tokenGenerator;
+    })
+    (mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = ntfySh.enable;
+          message = "services.ntfy-sh.provision requires services.ntfy-sh.enable = true.";
+        }
+        {
+          assertion = lib.hasPrefix "/" (ntfySh.settings.auth-file or "");
+          message = "services.ntfy-sh.provision requires services.ntfy-sh.settings.auth-file as a non-empty absolute path (ntfy creates no auth manager otherwise).";
+        }
+        {
+          assertion = lib.all (u: cfg.users ? ${u}) (lib.attrNames cfg.tokens);
+          message = "services.ntfy-sh.provision.tokens users must be declared in provision.users.";
+        }
+        {
+          assertion = lib.all (n: builtins.match "[A-Za-z0-9._-]+" n != null) (lib.attrNames cfg.users);
+          message = "services.ntfy-sh.provision.users names must match [A-Za-z0-9._-]+ (no ':' or ',').";
+        }
+        {
+          assertion = !(lib.any notRuntime secretFiles);
+          message = "services.ntfy-sh.provision password/token files must be absolute runtime paths outside ${builtins.storeDir}.";
+        }
+        {
+          assertion = ntfySh.settings.auth-default-access or null == "deny-all";
+          message = "services.ntfy-sh.provision requires settings.auth-default-access = \"deny-all\" (no anonymous access).";
+        }
+      ];
 
-    services.ntfy-sh.settings.auth-default-access = lib.mkDefault "deny-all";
-    services.ntfy-sh.settings.auth-access = cfg.access;
+      services.ntfy-sh.settings.auth-default-access = lib.mkDefault "deny-all";
+      services.ntfy-sh.settings.auth-access = cfg.access;
 
-    systemd.services.${unit} = {
-      description = "Render ntfy users and tokens to an env file";
-      requiredBy = ["ntfy-sh.service"];
-      before = ["ntfy-sh.service"];
-      partOf = ["ntfy-sh.service"];
-      path = [pkgs.coreutils pkgs.gnugrep];
-      script = self.lib.ntfy.mkEnvScript {
-        ntfy = ntfySh.package;
-        out = envFile;
-        users =
-          lib.mapAttrsToList (name: u: {
-            inherit name;
-            inherit (u) role;
-            file = pw.userPasswordRuntimePath unit name;
-          })
-          cfg.users;
-        tokens =
-          map (t: {
-            inherit (t) user label;
-            file = pw.userPasswordRuntimePath unit (tokenKey t);
-          })
-          tokenList;
+      systemd.services.${unit} = {
+        description = "Render ntfy users and tokens to an env file";
+        requiredBy = ["ntfy-sh.service"];
+        before = ["ntfy-sh.service"];
+        partOf = ["ntfy-sh.service"];
+        path = [pkgs.coreutils pkgs.gnugrep];
+        script = self.lib.ntfy.mkEnvScript {
+          ntfy = ntfySh.package;
+          out = envFile;
+          users =
+            lib.mapAttrsToList (name: u: {
+              inherit name;
+              inherit (u) role;
+              file = pw.userPasswordRuntimePath unit name;
+            })
+            cfg.users;
+          tokens =
+            map (t: {
+              inherit (t) user label;
+              file = pw.userPasswordRuntimePath unit (tokenKey t);
+            })
+            tokenList;
+        };
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "ntfy-sh-provision";
+          RuntimeDirectoryMode = "0700";
+          UMask = "0077";
+          LoadCredential =
+            pw.userPasswordCredentials unit cfg.users
+            ++ map (t: "${pw.credentialName (tokenKey t)}:${toString t.tokenFile}") tokenList;
+        };
       };
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        RuntimeDirectory = "ntfy-sh-provision";
-        RuntimeDirectoryMode = "0700";
-        UMask = "0077";
-        LoadCredential =
-          pw.userPasswordCredentials unit cfg.users
-          ++ map (t: "${pw.credentialName (tokenKey t)}:${toString t.tokenFile}") tokenList;
-      };
-    };
 
-    # nixpkgs sets EnvironmentFile to services.ntfy-sh.environmentFile; keep it,
-    # but list ours last: with systemd the later file wins, so module credentials
-    # override a pre-existing NTFY_AUTH_* there.
-    systemd.services.ntfy-sh.serviceConfig.EnvironmentFile = lib.mkForce (lib.optional (ntfySh.environmentFile != null) ntfySh.environmentFile ++ [envFile]);
-  };
+      # nixpkgs sets EnvironmentFile to services.ntfy-sh.environmentFile; keep it,
+      # but list ours last: with systemd the later file wins, so module credentials
+      # override a pre-existing NTFY_AUTH_* there.
+      systemd.services.ntfy-sh.serviceConfig.EnvironmentFile = lib.mkForce (lib.optional (ntfySh.environmentFile != null) ntfySh.environmentFile ++ [envFile]);
+    })
+  ];
 }
