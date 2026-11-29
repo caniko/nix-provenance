@@ -196,25 +196,36 @@
     then value
     else [value];
 
-  trim = lib.strings.trim;
-  credentialIdOf = entry: trim (builtins.head (lib.splitString ":" (trim entry)));
+  # Strict allowlist: every credential directive on stalwart.service must use a
+  # literal `creds.isSafeName` ID (rejecting empty resets, whitespace padding,
+  # `%` specifiers, quotes, globs, and control characters outright).
+  credentialIdOf = entry: builtins.head (lib.splitString ":" entry);
+  isLiteralKeyValueCredential = entry:
+    lib.isString entry
+    && builtins.match ".*[[:cntrl:]].*" entry == null
+    && lib.hasInfix ":" entry
+    && creds.isSafeName (credentialIdOf entry);
+  isLiteralImportCredential = entry:
+    lib.isString entry
+    && builtins.match ".*[[:cntrl:]].*" entry == null
+    && creds.isSafeName entry;
+
   stalwartServiceCfg = config.systemd.services.stalwart.serviceConfig;
-  effectiveLoadCredentials = map trim (asList (stalwartServiceCfg.LoadCredential or []));
-  effectiveLoadEncrypted = map trim (asList (stalwartServiceCfg.LoadCredentialEncrypted or []));
-  effectiveSetCredentials = map trim (
+  effectiveLoadCredentials = asList (stalwartServiceCfg.LoadCredential or []);
+  effectiveLoadEncrypted = asList (stalwartServiceCfg.LoadCredentialEncrypted or []);
+  effectiveSetCredentials =
     asList (stalwartServiceCfg.SetCredential or [])
-    ++ asList (stalwartServiceCfg.SetCredentialEncrypted or [])
+    ++ asList (stalwartServiceCfg.SetCredentialEncrypted or []);
+  effectiveImportCredentials = asList (stalwartServiceCfg.ImportCredential or []);
+  allKeyValueCredentialsLiteral = lib.all isLiteralKeyValueCredential (
+    effectiveLoadCredentials ++ effectiveLoadEncrypted ++ effectiveSetCredentials
   );
-  effectiveImportCredentials = map trim (asList (stalwartServiceCfg.ImportCredential or []));
-  hasLoadCredentialReset =
-    builtins.elem "" effectiveLoadCredentials || builtins.elem "" effectiveLoadEncrypted;
-  collidingCredentialEntries = builtins.filter (entry: entry != "" && credentialIdOf entry == oidcProv.encryptionKeyCredential) (
+  allImportCredentialsLiteral = lib.all isLiteralImportCredential effectiveImportCredentials;
+  collidingCredentialEntries = builtins.filter (entry: isLiteralKeyValueCredential entry && credentialIdOf entry == oidcProv.encryptionKeyCredential) (
     effectiveLoadEncrypted ++ effectiveSetCredentials
   );
-  collidingImport =
-    lib.any (pat: pat == oidcProv.encryptionKeyCredential || lib.hasInfix "*" pat || lib.hasInfix "?" pat || lib.hasInfix "[" pat) effectiveImportCredentials;
   oidcEncryptionKeyEntries =
-    builtins.filter (entry: entry != "" && credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
+    builtins.filter (entry: isLiteralKeyValueCredential entry && credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
   expectedOidcEncryptionKeyEntry = "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
 
   loadCredentials =
@@ -759,11 +770,12 @@ in {
         assertion =
           !(oidcProv.enable && oidcProv.encryptionKeyFile != null)
           || (creds.isSafeName oidcProv.encryptionKeyCredential
-            && !hasLoadCredentialReset
+            && allKeyValueCredentialsLiteral
+            && allImportCredentialsLiteral
             && oidcEncryptionKeyEntries == [expectedOidcEncryptionKeyEntry]
             && collidingCredentialEntries == []
-            && !collidingImport);
-        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name uniquely bound by LoadCredential without resets or collisions in LoadCredentialEncrypted, SetCredential, SetCredentialEncrypted, or ImportCredential on stalwart.service.";
+            && !(builtins.elem oidcProv.encryptionKeyCredential effectiveImportCredentials));
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";
       }
     ];
 

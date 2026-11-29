@@ -48,40 +48,42 @@
 
   effectiveExecEntries = value:
     lib.foldl' (
-      acc: entry: let
-        trimmed = lib.strings.trim (toString entry);
-      in
-        if trimmed == ""
+      acc: entry:
+        if entry == ""
         then []
-        else acc ++ [trimmed]
+        else acc ++ [entry]
     ) [] (asList value);
 
-  hasPrivilegePrefix = entry: let
-    prefix = builtins.head (builtins.match "([@:+!-]*).*" entry);
-  in
-    lib.hasInfix "+" prefix || lib.hasInfix "!" prefix;
+  # Strict allowlist: an effective ExecStart entry must begin directly with an
+  # unquoted literal absolute executable path (no leading whitespace, quotes,
+  # backslashes, specifiers, or systemd prefix modifiers such as `!`, `+`, `-`,
+  # `@`, or `:` before the path; no control chars or trailing line continuation).
+  isLiteralExecEntry = entry:
+    lib.isString entry
+    && builtins.match ".*[[:cntrl:]].*" entry == null
+    && !(lib.hasSuffix "\\" entry)
+    && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
 
   hasExecStart = services: name:
     effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null) != [];
 
-  hasUnprivilegedExecStart = services: name: let
+  hasLiteralExecStart = services: name: let
     entries = effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null);
   in
-    entries != [] && !(lib.any hasPrivilegePrefix entries);
+    entries != [] && lib.all isLiteralExecEntry entries;
 
   isTemplateOwned = {
     services,
     template,
     expectedUser ? "%i",
   }:
-    hasUnprivilegedExecStart services template
+    hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
-  # Verify that `unit` defines an unprivileged ExecStart (no `+`/`!` privilege
-  # bypass prefixes) and explicitly pins `User` to `user` (or `%i` when the
-  # unit name carries `@<user>`). Inheriting `User=%i` from a template is
-  # intentionally not trusted because a standalone unit or a unit shipped by
-  # `systemd.packages` shadows the template and runs as root.
+  # Verify that `unit` defines a strict literal unquoted ExecStart path and
+  # explicitly pins `User` to `user` (or `%i` when the unit name carries
+  # `@<user>`). Non-literal systemd ExecStart syntax (quotes, prefixes,
+  # specifiers) and template-inherited ownership are intentionally refused.
   isInstanceOwned = {
     services,
     unit,
@@ -90,7 +92,7 @@
     svcCfg = (services.${unit} or {}).serviceConfig or {};
     explicitUser = svcCfg.User or null;
   in
-    hasUnprivilegedExecStart services unit
+    hasLiteralExecStart services unit
     && (explicitUser == user || (explicitUser == "%i" && lib.hasSuffix "@${user}" unit));
 
   mkLoadCredential = name: path: "${name}:${path}";
