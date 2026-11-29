@@ -255,6 +255,12 @@
     unacked = rauthySpec // {mailServerConfigured = false;};
   };
 
+  # Public test age X25519 recipient (same public fixture as oauth-eval.nix).
+  testAgeRecipient = "age1luyy6j8g4689rqj2qwlu4znr3zjael48pq8tlgl5fu7l2l8r7qvqdfxaa5";
+  testPluginRecipient = "age1yubikey1q0testrec0p0ent0000000000000000000000000000000000000";
+  testSshRecipient = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockPublicKeyForTestOnly alice@atlas";
+  repeatChar = n: ch: lib.concatStrings (builtins.genList (_: ch) n);
+
   # ---- lib.oauth -----------------------------------------------------------
   oauthManifest = oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -262,7 +268,7 @@
     provider = "openai";
     profile = "opencode";
     enrollment = "work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   };
   oauthManifestFile = oauth.mkEnrollmentManifestFile pkgs {
     host = "atlas";
@@ -270,7 +276,7 @@
     provider = "openai";
     profile = "opencode";
     enrollment = "work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   };
   t3Manifest = oauth.mkT3EnrollmentManifest {
     user = "alice";
@@ -794,7 +800,7 @@ in
     provider = "openai";
     profile = "opencode";
     enrollment = "Bad_ID";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -802,7 +808,7 @@ in
     provider = "openai";
     profile = "opencode";
     enrollment = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails ((oauth.mkEnrollmentManifestFile pkgs {
     host = "atlas";
@@ -810,7 +816,7 @@ in
     provider = "openai";
     profile = "opencode";
     enrollment = "Bad_ID";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   }).drvPath);
   assert fails ((oauth.mkEnrollmentManifestFile pkgs {
     host = "atlas";
@@ -818,21 +824,21 @@ in
     provider = "openai";
     profile = "opencode";
     enrollment = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   }).drvPath);
   assert fails (oauth.mkEnrollmentManifest {
     host = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
     user = "alice";
     provider = "openai";
     profile = "opencode";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
     user = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "alice";
     provider = "openai";
     profile = "opencode";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -840,14 +846,58 @@ in
     provider = "openai";
     profile = "opencode";
     stateDirectory = "/nix/store/bad-state";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
     user = "alice";
     provider = "openai";
     profile = "opencode";
-    recoveryRecipients = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "age1example")];
+    recoveryRecipients = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + testAgeRecipient)];
+  });
+  # Public recovery recipients accept X25519, age plugin, and SSH public keys
+  # while rejecting private-key encodings before serialization.
+  assert oauth.isPublicRecoveryRecipient testAgeRecipient;
+  assert oauth.isPublicRecoveryRecipient testPluginRecipient;
+  assert oauth.isPublicRecoveryRecipient testSshRecipient;
+  assert !(oauth.isPublicRecoveryRecipient "AGE-SECRET-KEY-1TEST-MARKER");
+  assert !(oauth.isPublicRecoveryRecipient "AGE-PLUGIN-YUBIKEY-1TEST-MARKER");
+  assert !(oauth.isPublicRecoveryRecipient "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----");
+  assert (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = [testAgeRecipient testPluginRecipient testSshRecipient];
+  }).recoveryRecipients
+  == [testAgeRecipient testPluginRecipient testSshRecipient];
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["AGE-SECRET-KEY-1TEST-MARKER"];
+  });
+  assert fails ((oauth.mkEnrollmentManifestFile pkgs {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["AGE-SECRET-KEY-1TEST-MARKER"];
+  }).drvPath);
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["AGE-PLUGIN-YUBIKEY-1TEST-MARKER"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----"];
   });
   # Host, user, and non-opencode account match Rust Target::validate(); opencode allows labels with spaces.
   assert (oauth.mkEnrollmentManifest {
@@ -857,7 +907,7 @@ in
     profile = "opencode";
     account = "Work Account";
     enrollment = "work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   }).target.account
   == "Work Account";
   assert fails (oauth.mkEnrollmentManifest {
@@ -865,7 +915,7 @@ in
     user = "alice";
     provider = "openai";
     profile = "opencode";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -873,7 +923,7 @@ in
     provider = "openai";
     profile = "chatgpt";
     account = "Work Account";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -881,7 +931,7 @@ in
     provider = "openai";
     profile = "opencode";
     account = "-leading-dash";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
@@ -889,7 +939,7 @@ in
     provider = "openai";
     profile = "opencode";
     account = "   ";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   });
   assert oauthManifest
   == {
@@ -903,7 +953,7 @@ in
       enrollment = "work";
     };
     stateDirectory = "/var/lib/provenance-oauth-alice-work";
-    recoveryRecipients = ["age1example"];
+    recoveryRecipients = [testAgeRecipient];
   };
   assert t3Manifest.user == "alice" && (builtins.head t3Manifest.peers).environmentId == "env_atlas";
   # lib.immich checks
@@ -1149,6 +1199,46 @@ in
   assert !(oauth.isAbsolutePath ("/var/lib/t3" + builtins.fromJSON ''"\u009f"''));
   assert !(oauth.isRuntimeDirectoryPath ("/var/lib/t3" + builtins.fromJSON ''"\u0085"''));
   assert !(oauth.isCommandPath ("/bin/t3" + builtins.fromJSON ''"\u009f"''));
+  # 2,048-byte MAX_URL_CHARS boundary matches crates/provenance-t3-enroll/src/lib.rs.
+  assert oauth.isRuntimeDirectoryPath ("/" + repeatChar 2047 "a");
+  assert !(oauth.isRuntimeDirectoryPath ("/" + repeatChar 2048 "a"));
+  assert oauth.isCommandPath (repeatChar 2048 "a");
+  assert !(oauth.isCommandPath (repeatChar 2049 "a"));
+  assert oauth.isSafeT3OriginUrl ["http://" "https://"] ("https://" + repeatChar 2040 "a");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] ("https://" + repeatChar 2041 "a"));
+  # T3 private runtime files preserve ordinary filename characters such as
+  # spaces and brackets while rejecting reserved ['%', ':', '\\'], store paths,
+  # and Nix string context.
+  assert oauth.isT3PrivateFilePath "/run/t3/T3 [work]/pairing-code";
+  assert !(oauth.isT3PrivateFilePath "/run/t3/%d/pairing-code");
+  assert !(oauth.isT3PrivateFilePath "/run/t3/a:b");
+  assert !(oauth.isT3PrivateFilePath "/run/t3/a\\b");
+  assert !(oauth.isT3PrivateFilePath (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/run/t3/pairing-code"));
+  assert (builtins.head
+    (oauth.mkT3EnrollmentManifest {
+      user = "alice";
+      baseDir = "/var/lib/T3 [work]";
+      peers = [
+        {
+          access = "manual";
+          urls = ["https://atlas.example.ts.net/"];
+          pairingCodeFile = "/run/t3/T3 [work]/pairing-code";
+          desktop = {
+            bearer = {
+              httpBaseUrl = "https://atlas.example.ts.net/";
+              wsBaseUrl = "wss://atlas.example.ts.net/";
+              credentialFile = "/run/t3/T3 [work]/bearer-token";
+            };
+            ssh = {
+              alias = "atlas";
+              hostname = "atlas.example.ts.net";
+              credentialFile = "/run/t3/T3 [work]/ssh-token";
+            };
+          };
+        }
+      ];
+    }).peers).pairingCodeFile
+  == "/run/t3/T3 [work]/pairing-code";
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";

@@ -648,6 +648,14 @@ in
           }
         ];
       };
+      privateKeyRecipient = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.recoveryRecipients =
+              lib.mkForce ["AGE-SECRET-KEY-1TEST-MARKER"];
+          }
+        ];
+      };
     in
       assert svc.serviceConfig.User == "alice";
       assert oauthEval.config.systemd.services.provenance-oauth-root-google.serviceConfig.User == "root";
@@ -657,6 +665,8 @@ in
       assert lib.any (entry: !entry.assertion && lib.hasSuffix "providers and enrollments must not share IDs." entry.message) collision.config.assertions;
       assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) contextualEnrollment.config.assertions;
       assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) traversalEnrollment.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth recoveryRecipients" entry.message) privateKeyRecipient.config.assertions;
+      assert !(builtins.tryEval (builtins.deepSeq privateKeyRecipient.config.services.provenance.oauth.manifests.alice.openai.drvPath true)).success;
       assert !(builtins.tryEval (builtins.deepSeq contextualEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
       assert !(builtins.tryEval (builtins.deepSeq traversalEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
       assert oauthEval.config.systemd.services.provenance-oauth-alice-google.serviceConfig.LoadCredential == ["enrollment:/run/agenix/oauth-alice-google"];

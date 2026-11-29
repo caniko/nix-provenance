@@ -5,12 +5,11 @@
   ...
 }: let
   cfg = config.services.nix-provenance.t3Enrollment;
-  creds = (self.lib or {}).credentials or (import ../../lib/credentials.nix {inherit lib;});
   oauthLib = (self.lib or {}).oauth or (import ../../lib/oauth.nix {inherit lib;});
 
   # Secret files stay in private runtime storage. Paths may be declared here;
   # their contents never enter the Nix store or this manifest.
-  privatePath = creds.isLiteralRuntimePath;
+  privatePath = oauthLib.isT3PrivateFilePath;
   absolutePath = oauthLib.isAbsolutePath;
   runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
   commandPath = oauthLib.isCommandPath;

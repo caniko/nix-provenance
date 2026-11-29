@@ -173,6 +173,10 @@ in {
             assertion = creds.isLiteralRuntimePath entry.settings.enrollmentFile;
             message = "provenance OAuth enrollmentFile must be a literal absolute runtime path outside the Nix store.";
           }
+          {
+            assertion = lib.all oauthLib.isPublicRecoveryRecipient entry.settings.recoveryRecipients;
+            message = "provenance OAuth recoveryRecipients must contain only public age X25519, SSH (ssh-ed25519/ssh-rsa), or age plugin recipient keys (never private keys or Nix string context).";
+          }
         ])
         entries;
       environment.systemPackages = lib.optional (entries != []) helper;

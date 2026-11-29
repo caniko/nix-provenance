@@ -137,6 +137,20 @@
   bracketBase = base ({lib, ...}: {
     services.nix-provenance.t3Enrollment.baseDir = lib.mkForce "/var/lib/T3 [work]";
   });
+  bracketCredFile = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          pairingCodeFile = "/run/t3/T3 [work]/pairing-code";
+          desktop =
+            peer.desktop
+            // {
+              bearer = peer.desktop.bearer // {credentialFile = "/run/t3/T3 [work]/bearer-token";};
+              ssh = peer.desktop.ssh // {credentialFile = "/run/t3/T3 [work]/ssh-token";};
+            };
+        })
+    ];
+  });
   badCredentialUrl = base ({lib, ...}: {
     services.nix-provenance.t3Enrollment.peers = lib.mkForce [
       (peer
@@ -165,6 +179,8 @@ in
   assert valid enabled;
   assert valid bracketBase;
   assert builtins.toJSON bracketBase.services.nix-provenance.t3Enrollment.manifest != "";
+  assert valid bracketCredFile;
+  assert builtins.toJSON bracketCredFile.services.nix-provenance.t3Enrollment.manifest != "";
   assert !(valid bad);
   assert !(valid badUsername);
   assert valid ownerEnabled;

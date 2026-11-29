@@ -20,8 +20,11 @@
     == null
     && !(lib.any (ch: lib.hasInfix ch value) c1ControlChars);
 
+  maxPathOrUrlBytes = 2048;
+
   isAbsolutePath = value:
     lib.isString value
+    && builtins.stringLength value <= maxPathOrUrlBytes
     && lib.hasPrefix "/" value
     && value != "/"
     && !lib.hasInfix "//" value
@@ -39,9 +42,19 @@
     && value != builtins.storeDir
     && !lib.hasPrefix "${builtins.storeDir}/" value;
 
+  # Match crates/provenance-t3-enroll/src/lib.rs validate_runtime_path():
+  # private runtime files opened directly by provenance-t3-enroll (not passed
+  # through systemd LoadCredential syntax), rejecting store paths, Nix string
+  # context, traversal, control chars, and Rust-reserved ['%', ':', '\\'] while
+  # preserving ordinary filename characters such as spaces and brackets.
+  isT3PrivateFilePath = value:
+    isRuntimeDirectoryPath value
+    && !(lib.any (char: lib.hasInfix char value) ["%" ":" "\\"]);
+
   isCommandPath = value:
     lib.isString value
     && value != ""
+    && builtins.stringLength value <= maxPathOrUrlBytes
     && hasNoControlChars value
     && (
       if lib.hasInfix "/" value
@@ -54,15 +67,15 @@
     then value
     else throw "oauth.mkT3EnrollmentManifest: ${field} must be a normalized absolute runtime directory string outside the Nix store without Nix string context.";
 
-  validateRuntimePath = field: value:
-    if credentials.isLiteralRuntimePath value
+  validateT3PrivateFile = field: value:
+    if isT3PrivateFilePath value
     then value
-    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a literal absolute runtime path string outside the Nix store.";
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a bounded normalized private runtime file string outside the Nix store without reserved characters or Nix string context.";
 
-  validateOptionalRuntimePath = field: value:
+  validateOptionalT3PrivateFile = field: value:
     if value == null
     then null
-    else validateRuntimePath field value;
+    else validateT3PrivateFile field value;
 
   validateCommandPath = field: value:
     if isCommandPath value
@@ -93,9 +106,6 @@
 
   stateDirectory = user: id: "/var/lib/${unitName user id}";
 
-  isNonEmptyLiteral = value:
-    lib.isString value && !(builtins.hasContext value) && value != "";
-
   # Match crates/provenance-oauth/src/lib.rs Target::validate():
   # host, user, and non-opencode account must be 1..=128 ASCII [A-Za-z0-9_-].
   isTargetIdentifier = value:
@@ -120,6 +130,24 @@
     if profile == "opencode"
     then isValidOpencodeLabel account
     else isTargetIdentifier account;
+
+  # Match public recipients accepted by crates/provenance-oauth/src/age_file.rs:
+  # - age X25519 public key: age1<58 lowercase bech32 chars>
+  # - age plugin public recipient: age1<plugin>1<bech32> (never AGE-PLUGIN-* identities)
+  # - SSH public key: ssh-ed25519 or ssh-rsa <base64> [comment] (never PEM private keys)
+  # Rejects private keys (AGE-SECRET-KEY-*, AGE-PLUGIN-*, PEM blocks), control
+  # characters, surrounding whitespace, and Nix string context.
+  isPublicRecoveryRecipient = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && hasNoControlChars value
+    && !(lib.any (ws: lib.hasPrefix ws value || lib.hasSuffix ws value) rustWhitespaceChars)
+    && (
+      builtins.match "age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}" value
+      != null
+      || builtins.match "age1[a-z0-9][a-z0-9-]*1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{6,}" value != null
+      || builtins.match "(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+=*( .+)?" value != null
+    );
 
   mkEnrollmentManifest = {
     host,
@@ -150,8 +178,8 @@
     then throw "oauth.mkEnrollmentManifest: host '${toString host}' must be a 1..128 character literal identifier ([A-Za-z0-9_-]+) without Nix string context."
     else if !isValidTargetAccount profile account
     then throw "oauth.mkEnrollmentManifest: account '${toString account}' is invalid for profile '${profile}'."
-    else if !(builtins.isList recoveryRecipients && recoveryRecipients != [] && lib.all isNonEmptyLiteral recoveryRecipients)
-    then throw "oauth.mkEnrollmentManifest: recoveryRecipients must be a non-empty list of non-empty literal strings without Nix string context."
+    else if !(builtins.isList recoveryRecipients && recoveryRecipients != [] && lib.all isPublicRecoveryRecipient recoveryRecipients)
+    then throw "oauth.mkEnrollmentManifest: recoveryRecipients must be a non-empty list of public age X25519, SSH (ssh-ed25519/ssh-rsa), or age plugin recipient strings without Nix string context."
     else if !(credentials.isLiteralRuntimePath resolvedStateDirectory)
     then throw "oauth.mkEnrollmentManifest: stateDirectory must be a literal absolute runtime path string outside the Nix store."
     else {
@@ -256,6 +284,7 @@
     lib.isString value
     && !(builtins.hasContext value)
     && value != ""
+    && builtins.stringLength value <= maxPathOrUrlBytes
     && builtins.match ".*[[:cntrl:][:space:]].*" value == null
     && hasNoControlChars value
     && !(lib.any (ch: lib.hasInfix ch value) rustWhitespaceChars)
@@ -290,7 +319,7 @@
         environmentId = peer.environmentId or null;
         inherit (peer) access;
         urls = map (validateT3OriginUrl ["http://" "https://"] "peer.urls") (peer.urls or []);
-        pairingCodeFile = validateOptionalRuntimePath "pairingCodeFile" (peer.pairingCodeFile or null);
+        pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
         owner =
           if (peer.owner or null) == null
           then null
@@ -309,7 +338,7 @@
               else {
                 httpBaseUrl = validateT3OriginUrl ["http://" "https://"] "desktop.bearer.httpBaseUrl" peer.desktop.bearer.httpBaseUrl;
                 wsBaseUrl = validateT3OriginUrl ["ws://" "wss://"] "desktop.bearer.wsBaseUrl" peer.desktop.bearer.wsBaseUrl;
-                credentialFile = validateOptionalRuntimePath "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
+                credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
               };
             ssh =
               if (peer.desktop.ssh or null) == null
@@ -318,7 +347,7 @@
                 inherit (peer.desktop.ssh) alias hostname;
                 username = peer.desktop.ssh.username or null;
                 port = peer.desktop.ssh.port or null;
-                credentialFile = validateOptionalRuntimePath "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
+                credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
           };
       })
@@ -330,8 +359,10 @@ in {
     supportedProfiles
     isValidEnrollmentId
     isValidProviderProfile
+    isPublicRecoveryRecipient
     isAbsolutePath
     isRuntimeDirectoryPath
+    isT3PrivateFilePath
     isCommandPath
     isSafeT3OriginUrl
     unitName
