@@ -109,6 +109,72 @@
       }
     ];
   };
+  aliasInlineProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = " x:oidcprovider ";
+        value.encryptionKey = {
+          "@type" = "Value";
+          secret = "inline-secret-must-fail";
+        };
+      }
+    ];
+  };
+  partialPatchProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value."encryptionKey/secret" = "inline-secret-must-fail";
+      }
+    ];
+  };
+  extraFieldProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value.encryptionKey = {
+          "@type" = "File";
+          filePath = "/run/credentials/stalwart.service/internal_oauth_key";
+          secret = "extra-field-must-fail";
+        };
+      }
+    ];
+  };
+  validProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value.encryptionKey = {
+          "@type" = "File";
+          filePath = "/run/credentials/stalwart.service/internal_oauth_key";
+        };
+      }
+    ];
+  };
+  emptyClaimsDir = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      requireAudience = "stalwart-webui";
+      claimUsername = "";
+      claimName = "";
+      claimGroups = "";
+      requireScopes = [""];
+    };
+  };
+  nullOptionalClaimsDir = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      requireAudience = "stalwart-webui";
+      claimName = null;
+      claimGroups = null;
+    };
+  };
   collidingCred = evaluate {
     services.stalwart016 = {
       credentials.internal_oauth_key = "/run/agenix/other";
@@ -214,6 +280,12 @@ in
   assert failed disabledProviderWithKey == [];
   assert failed disabledProviderInvalidKey != [];
   assert failed inlineValueProviderRegistry != [];
+  assert failed aliasInlineProviderRegistry != [];
+  assert failed partialPatchProviderRegistry != [];
+  assert failed extraFieldProviderRegistry != [];
+  assert failed validProviderRegistry == [];
+  assert failed emptyClaimsDir != [];
+  assert failed nullOptionalClaimsDir == [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];
   assert failed collidingPgCred != [];

@@ -16,6 +16,37 @@
   credentialPath = self.lib.stalwart.credentialPath;
   creds = self.lib.credentials;
   swlib = self.lib.stalwart;
+  isNonEmptyText = value: lib.isString value && lib.strings.trim value != "";
+  normalizeRegistryObject = obj:
+    if !lib.isString obj
+    then ""
+    else let
+      trimmed = lib.strings.trim obj;
+      tail = lib.last (lib.splitString ":" trimmed);
+    in
+      lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (lib.strings.trim tail));
+  isOidcProviderOp = op:
+    builtins.isAttrs op && normalizeRegistryObject (op.object or null) == "oidcprovider";
+  isEncryptionKeyField = key: let
+    cleaned = lib.removePrefix "/" (lib.strings.trim key);
+    head = builtins.head (lib.splitString "/" cleaned);
+    norm = lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower head);
+  in
+    norm == "encryptionkey";
+  isSafeProviderPayload = payload:
+    builtins.isAttrs payload
+    && lib.all (
+      key:
+        if isEncryptionKeyField key
+        then key == "encryptionKey" && swlib.isValidProviderSecretKey payload.${key}
+        else true
+    ) (builtins.attrNames payload);
+  isSafeRegistryProviderOp = op:
+    if !isOidcProviderOp op
+    then true
+    else
+      (!(op ? value) || isSafeProviderPayload op.value)
+      && (!(op ? patch) || isSafeProviderPayload op.patch);
   postgres = cfg.datastore.postgresql;
   oidcDir = cfg.oidc.directory;
   oidcProv = cfg.oidc.provider;
@@ -817,6 +848,15 @@ in {
         message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
       }
       {
+        assertion =
+          !oidcDir.enable
+          || (isNonEmptyText oidcDir.claimUsername
+            && (oidcDir.claimName == null || isNonEmptyText oidcDir.claimName)
+            && (oidcDir.claimGroups == null || isNonEmptyText oidcDir.claimGroups)
+            && lib.all isNonEmptyText oidcDir.requireScopes);
+        message = "services.stalwart016.oidc.directory requires non-empty claimUsername, non-empty requireScopes entries, and null or non-empty claimName/claimGroups.";
+      }
+      {
         assertion = !oidcProv.enable || oidcProv.encryptionKeyFile != null;
         message = "services.stalwart016.oidc.provider.enable requires services.stalwart016.oidc.provider.encryptionKeyFile.";
       }
@@ -837,15 +877,8 @@ in {
         message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";
       }
       {
-        assertion =
-          lib.all (
-            op:
-              (op.object or null)
-              != "OidcProvider"
-              || !((op.value.encryptionKey."@type" or null) == "Value")
-          )
-          cfg.provision.registryConfig;
-        message = "services.stalwart016.oidc: provision.registryConfig must not pass inline Value secrets for OidcProvider.encryptionKey (use File or EnvironmentVariable).";
+        assertion = lib.all isSafeRegistryProviderOp cfg.provision.registryConfig;
+        message = "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use an exact non-inline encryptionKey reference (File or EnvironmentVariable) and must not partially patch encryptionKey.";
       }
     ];
 

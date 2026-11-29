@@ -82,6 +82,10 @@
       ExecStart = "/bin/worker";
       User = "%n";
     };
+    "non-template".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
     "double@at@alice".serviceConfig = {
       ExecStart = "/bin/worker";
       User = "%i";
@@ -288,10 +292,20 @@ in
   assert creds.isLiteralExecEntry "/bin/worker --flag";
   assert !(creds.isLiteralExecEntry "!/bin/worker");
   assert !(creds.isLiteralExecEntry "/bin/true ; /bin/false");
+  assert !(creds.isLiteralExecEntry "/bin/echo \"quoted\"");
+  assert !(creds.isLiteralExecEntry "/bin/echo 'quoted'");
+  assert !(creds.isLiteralExecEntry "/bin/echo %i");
+  assert !(creds.isLiteralExecEntry "/bin/echo matches*");
+  assert !(creds.isLiteralExecEntry "/bin/echo one\\two");
   assert !(creds.isTemplateOwned {
     services = mockServices;
     template = "template-specifier@";
     expectedUser = "%n";
+  });
+  assert !(creds.isTemplateOwned {
+    services = mockServices;
+    template = "non-template";
+    expectedUser = "%i";
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;
@@ -567,6 +581,26 @@ in
     issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
     requireAudience = "";
   });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    claimUsername = "";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    claimName = "";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    claimGroups = "";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    requireScopes = ["openid" ""];
+  });
   assert swOidcProv
   == {
     anonymousClientRegistration = false;
@@ -600,6 +634,20 @@ in
   });
   assert fails (swlib.oidcProvider {
     encryptionKey = swlib.mkBindSecretValue "inline-oauth-key";
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = "File";
+      filePath = "/run/agenix/oauth-key";
+      secret = "extra-field-must-fail";
+    };
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = "EnvironmentVariable";
+      variableName = "OAUTH_KEY";
+      secret = "extra-field-must-fail";
+    };
   });
   assert fails (swlib.oidcProvider {
     encryptionKey = swlib.mkBindSecretEnv "BAD-NAME";

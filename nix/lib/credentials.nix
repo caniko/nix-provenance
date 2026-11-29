@@ -59,17 +59,17 @@
         else acc ++ [entry]
     ) [] (asList value);
 
+  forbiddenExecChars = ["%" "\\" "\"" "'" "*" "?" "[" "]" ";"];
+
   # Strict allowlist: an effective ExecStart entry must begin directly with an
-  # unquoted literal absolute executable path (no leading/trailing whitespace,
-  # quotes, backslashes, specifiers, systemd command separators `;`, or prefix
-  # modifiers such as `!`, `+`, `-`, `@`, or `:` before the path; no control
-  # chars or trailing line continuation).
+  # unquoted literal absolute executable path and contain no quotes, backslashes,
+  # specifiers, globs, command separators `;`, control chars, or leading/trailing
+  # whitespace anywhere in the entry.
   isLiteralExecEntry = entry:
     lib.isString entry
     && entry == lib.strings.trim entry
     && builtins.match ".*[[:cntrl:]].*" entry == null
-    && !(lib.hasSuffix "\\" entry)
-    && !(lib.hasInfix ";" entry)
+    && !(lib.any (char: lib.hasInfix char entry) forbiddenExecChars)
     && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
 
   hasExecStart = services: name:
@@ -80,12 +80,21 @@
   in
     entries != [] && lib.all isLiteralExecEntry entries;
 
+  isTemplateName = name: let
+    prefix = lib.removeSuffix "@" name;
+  in
+    lib.isString name
+    && lib.hasSuffix "@" name
+    && prefix != ""
+    && !(lib.hasInfix "@" prefix);
+
   isTemplateOwned = {
     services,
     template,
     expectedUser ? "%i",
   }:
-    (expectedUser == "%i" || isSafeUser expectedUser)
+    isTemplateName template
+    && (expectedUser == "%i" || isSafeUser expectedUser)
     && hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 

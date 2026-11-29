@@ -10,22 +10,29 @@
     "@type" = "File";
     inherit filePath;
   };
-  # Store-rendered OidcProvider plans must never embed inline secret values or
-  # Nix store paths; accept only File (literal runtime path) or
-  # EnvironmentVariable (safe variable name).
+  # Store-rendered OidcProvider plans must never embed inline secret values,
+  # unexpected extra fields, or Nix store paths; accept only exact File
+  # (literal runtime path) or exact EnvironmentVariable (safe variable name).
   isValidProviderSecretKey = key:
     builtins.isAttrs key
     && (
-      ((key."@type" or null) == "File" && credentials.isLiteralRuntimePath (key.filePath or null))
+      (
+        builtins.attrNames key
+        == ["@type" "filePath"]
+        && key."@type" == "File"
+        && credentials.isLiteralRuntimePath key.filePath
+      )
       || (
-        (key."@type" or null)
-        == "EnvironmentVariable"
-        && lib.isString (key.variableName or null)
+        builtins.attrNames key
+        == ["@type" "variableName"]
+        && key."@type" == "EnvironmentVariable"
+        && lib.isString key.variableName
         && builtins.match "[A-Za-z_][A-Za-z0-9_]*" key.variableName != null
       )
     );
+  isNonEmptyText = value: lib.isString value && lib.strings.trim value != "";
 in {
-  inherit credentialPath mkBindSecretFile;
+  inherit credentialPath mkBindSecretFile isValidProviderSecretKey;
 
   mkCredentialSecret = name: mkBindSecretFile (credentialPath name);
 
@@ -129,8 +136,16 @@ in {
     claimName ? "name",
     claimGroups ? null,
   }:
-    if !(lib.isString requireAudience && requireAudience != "")
+    if !isNonEmptyText requireAudience
     then throw "stalwart.oidcDirectory: requireAudience must be a non-empty string."
+    else if !isNonEmptyText claimUsername
+    then throw "stalwart.oidcDirectory: claimUsername must be a non-empty string."
+    else if claimName != null && !isNonEmptyText claimName
+    then throw "stalwart.oidcDirectory: claimName must be null or a non-empty string."
+    else if claimGroups != null && !isNonEmptyText claimGroups
+    then throw "stalwart.oidcDirectory: claimGroups must be null or a non-empty string."
+    else if !(builtins.isList requireScopes && lib.all isNonEmptyText requireScopes)
+    then throw "stalwart.oidcDirectory: requireScopes must be a list of non-empty strings."
     else {
       "@type" = "Oidc";
       inherit
