@@ -1135,6 +1135,16 @@ in
       }
     ];
   }));
+  assert oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[::1]:8443/";
+  assert !(oauth.isSafeT3OriginUrl ["ws://" "wss://"] "wss://:443/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net\\evil");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net:abc/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net:0/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net:65536/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[not-ipv6]:8443/");
+  assert !(oauth.isAbsolutePath ("/var/lib/t3" + builtins.fromJSON ''"\u009f"''));
+  assert !(oauth.isRuntimeDirectoryPath ("/var/lib/t3" + builtins.fromJSON ''"\u0085"''));
+  assert !(oauth.isCommandPath ("/bin/t3" + builtins.fromJSON ''"\u009f"''));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";

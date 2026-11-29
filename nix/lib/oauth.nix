@@ -7,6 +7,19 @@
 }: let
   enrollmentIdPattern = import ./oauth-enrollment-id-pattern.nix;
 
+  # Match Rust char::is_whitespace (White_Space) and C1 char::is_control
+  # (U+0080..U+009F).
+  rustWhitespaceChars = builtins.fromJSON ''
+    ["\t","\n","\u000b","\u000c","\r"," ","\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003","\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"]
+  '';
+  c1ControlChars = builtins.fromJSON ''
+    ["\u0080","\u0081","\u0082","\u0083","\u0084","\u0085","\u0086","\u0087","\u0088","\u0089","\u008a","\u008b","\u008c","\u008d","\u008e","\u008f","\u0090","\u0091","\u0092","\u0093","\u0094","\u0095","\u0096","\u0097","\u0098","\u0099","\u009a","\u009b","\u009c","\u009d","\u009e","\u009f"]
+  '';
+  hasNoControlChars = value:
+    builtins.match ".*[[:cntrl:]].*" value
+    == null
+    && !(lib.any (ch: lib.hasInfix ch value) c1ControlChars);
+
   isAbsolutePath = value:
     lib.isString value
     && lib.hasPrefix "/" value
@@ -16,7 +29,7 @@
     && !lib.hasInfix "/../" value
     && !(lib.hasSuffix "/." value)
     && !(lib.hasSuffix "/.." value)
-    && builtins.match ".*[[:cntrl:]].*" value == null;
+    && hasNoControlChars value;
 
   isRuntimeDirectoryPath = value:
     isAbsolutePath value
@@ -29,7 +42,7 @@
   isCommandPath = value:
     lib.isString value
     && value != ""
-    && builtins.match ".*[[:cntrl:]].*" value == null
+    && hasNoControlChars value
     && (
       if lib.hasInfix "/" value
       then isAbsolutePath value
@@ -92,14 +105,6 @@
     && builtins.stringLength value <= 128
     && builtins.match "[A-Za-z0-9_-]+" value != null;
 
-  # Match Rust char::is_whitespace (White_Space) and C1 char::is_control
-  # (U+0080..U+009F) for crates/provenance-oauth/src/opencode.rs valid_label().
-  rustWhitespaceChars = builtins.fromJSON ''
-    ["\t","\n","\u000b","\u000c","\r"," ","\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003","\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"]
-  '';
-  c1ControlChars = builtins.fromJSON ''
-    ["\u0080","\u0081","\u0082","\u0083","\u0084","\u0085","\u0086","\u0087","\u0088","\u0089","\u008a","\u008b","\u008c","\u008d","\u008e","\u008f","\u0090","\u0091","\u0092","\u0093","\u0094","\u0095","\u0096","\u0097","\u0098","\u0099","\u009a","\u009b","\u009c","\u009d","\u009e","\u009f"]
-  '';
   stripRustWhitespace = value:
     lib.replaceStrings rustWhitespaceChars (map (_: "") rustWhitespaceChars) value;
 
@@ -108,8 +113,7 @@
     && !(builtins.hasContext label)
     && builtins.stringLength label <= 256
     && !(lib.hasPrefix "-" label)
-    && builtins.match ".*[[:cntrl:]].*" label == null
-    && !(lib.any (ch: lib.hasInfix ch label) c1ControlChars)
+    && hasNoControlChars label
     && stripRustWhitespace label != "";
 
   isValidTargetAccount = profile: account:
@@ -167,21 +171,48 @@
   in
     pkgs.writeText "${unitName manifest.target.user id}.json" (builtins.toJSON manifest);
 
+  isValidPort = portStr:
+    builtins.match "0*[1-9][0-9]{0,4}" portStr
+    != null
+    && lib.toIntBase10 portStr <= 65535;
+
+  isValidOriginAuthority = authority:
+    if authority == "" || lib.any (ch: lib.hasInfix ch authority) ["/" "?" "#" "@"]
+    then false
+    else if lib.hasPrefix "[" authority
+    then let
+      parts = lib.splitString "]" (lib.removePrefix "[" authority);
+      host = builtins.head parts;
+      tail = builtins.elemAt parts 1;
+    in
+      builtins.length parts
+      == 2
+      && host != ""
+      && (builtins.tryEval (builtins.deepSeq (lib.network.ipv6.fromString host) true)).success
+      && (tail == "" || (lib.hasPrefix ":" tail && isValidPort (lib.removePrefix ":" tail)))
+    else let
+      parts = lib.splitString ":" authority;
+      host = builtins.head parts;
+    in
+      builtins.length parts
+      <= 2
+      && host != ""
+      && builtins.match "[A-Za-z0-9._-]+" host != null
+      && (builtins.length parts == 1 || isValidPort (builtins.elemAt parts 1));
+
   isSafeT3OriginUrl = schemes: value:
     lib.isString value
     && !(builtins.hasContext value)
     && value != ""
     && builtins.match ".*[[:cntrl:][:space:]].*" value == null
-    && !(lib.any (ch: lib.hasInfix ch value) (rustWhitespaceChars ++ c1ControlChars))
+    && hasNoControlChars value
+    && !(lib.any (ch: lib.hasInfix ch value) rustWhitespaceChars)
     && (let
       scheme = lib.findFirst (s: lib.hasPrefix s value) null schemes;
       rest = lib.removePrefix scheme value;
       authority = lib.removeSuffix "/" rest;
     in
-      scheme
-      != null
-      && authority != ""
-      && !(lib.any (ch: lib.hasInfix ch authority) ["/" "?" "#" "@"]));
+      scheme != null && isValidOriginAuthority authority);
 
   validateT3OriginUrl = schemes: field: value:
     if isSafeT3OriginUrl schemes value
