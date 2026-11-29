@@ -7,7 +7,7 @@
 }: let
   inherit (lib) mkOption types;
   cfg = config.services.provenance.oauth;
-  enrollmentIdPattern = import ../lib/oauth-enrollment-id-pattern.nix;
+  oauthLib = self.lib.oauth;
   helper = pkgs.writeShellScriptBin "provenance-oauth" ''
     export PATH=${lib.makeBinPath (cfg.recoveryPlugins ++ [pkgs.coreutils])}:"$PATH"
     exec ${lib.getExe cfg.package} "$@"
@@ -16,20 +16,17 @@
     lib.mapAttrsToList (id: settings: let
       named = value.enrollments ? ${id};
       inherit (settings) provider;
-      name = "provenance-oauth-${user}-${id}";
-      stateDirectory = "/var/lib/${name}";
-      manifest = pkgs.writeText "${name}.json" (builtins.toJSON {
-        version = 1;
-        target =
-          {
-            host = config.networking.hostName;
-            inherit user provider;
-            inherit (settings) profile account;
-          }
-          // lib.optionalAttrs named {enrollment = id;};
-        inherit stateDirectory;
-        inherit (settings) recoveryRecipients;
-      });
+      name = oauthLib.unitName user id;
+      stateDirectory = oauthLib.stateDirectory user id;
+      manifest = oauthLib.mkEnrollmentManifestFile pkgs {
+        host = config.networking.hostName;
+        inherit user provider stateDirectory;
+        inherit (settings) profile account recoveryRecipients;
+        enrollment =
+          if named
+          then id
+          else null;
+      };
     in {
       inherit user id provider named settings name manifest stateDirectory;
     })
@@ -160,11 +157,11 @@ in {
         cfg.users
         ++ lib.concatMap (entry: [
           {
-            assertion = builtins.match enrollmentIdPattern entry.id != null;
+            assertion = oauthLib.isValidEnrollmentId entry.id;
             message = "provenance OAuth: invalid enrollment ID '${entry.id}'.";
           }
           {
-            assertion = (entry.provider == "openai" && builtins.elem entry.settings.profile ["chatgpt" "opencode"]) || (entry.provider == "google" && builtins.elem entry.settings.profile ["drive-file" "drive" "antigravity"]);
+            assertion = oauthLib.isValidProviderProfile entry.provider entry.settings.profile;
             message = "provenance OAuth: unsupported provider/profile pair '${entry.provider}/${entry.settings.profile}'.";
           }
           {

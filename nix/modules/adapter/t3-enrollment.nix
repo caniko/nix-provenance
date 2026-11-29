@@ -5,21 +5,12 @@
   ...
 }: let
   cfg = config.services.nix-provenance.t3Enrollment;
+  creds = (self.lib or {}).credentials or (import ../../lib/credentials.nix {inherit lib;});
+  oauthLib = (self.lib or {}).oauth or (import ../../lib/oauth.nix {inherit lib;});
 
   # Secret files stay in private runtime storage. Paths may be declared here;
   # their contents never enter the Nix store or this manifest.
-  privatePath = value:
-    lib.isString value
-    && lib.hasPrefix "/" value
-    && value != "/"
-    && !(value == "/nix/store" || lib.hasPrefix "/nix/store/" value)
-    && !lib.hasInfix "//" value
-    && !lib.hasInfix "/./" value
-    && !lib.hasInfix "/../" value
-    && !(lib.hasSuffix "/." value)
-    && !(lib.hasSuffix "/.." value)
-    && builtins.match ".*[[:cntrl:]].*" value == null
-    && !(lib.any (char: lib.hasInfix char value) ["%" ":" "\\"]);
+  privatePath = creds.isLiteralRuntimePath;
 
   absolutePath = value:
     lib.isString value
@@ -184,37 +175,8 @@
 
   desktopUsed = lib.any (peer: peer.desktop != null) cfg.peers;
 
-  manifest = {
-    user = cfg.user;
-    inherit (cfg) baseDir t3 desktop;
-    peers =
-      map (peer: {
-        inherit (peer) environmentId access urls pairingCodeFile;
-        owner =
-          if peer.owner == null
-          then null
-          else {
-            inherit (peer.owner) host t3 baseDir;
-          };
-        desktop =
-          if peer.desktop == null
-          then null
-          else {
-            bearer =
-              if peer.desktop.bearer == null
-              then null
-              else {
-                inherit (peer.desktop.bearer) httpBaseUrl wsBaseUrl credentialFile;
-              };
-            ssh =
-              if peer.desktop.ssh == null
-              then null
-              else {
-                inherit (peer.desktop.ssh) alias hostname username port credentialFile;
-              };
-          };
-      })
-      cfg.peers;
+  manifest = oauthLib.mkT3EnrollmentManifest {
+    inherit (cfg) user baseDir t3 desktop peers;
   };
 in {
   options.services.nix-provenance.t3Enrollment = {

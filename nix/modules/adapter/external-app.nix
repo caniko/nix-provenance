@@ -20,13 +20,12 @@
   lib,
   ...
 }: let
-  inherit (lib) mkOption mkIf mkMerge types;
-  adapter = self.lib.adapter;
+  inherit (lib) mkOption mkIf types;
+  externalApp = self.lib.externalApp;
 
   cfg = config.services.provenance.externalApps;
   apps = lib.filterAttrs (_: a: a.enable) cfg;
-  rauthyApps = lib.filterAttrs (_: a: a.backend == "rauthy") apps;
-  kanidmApps = lib.filterAttrs (_: a: a.backend == "kanidm") apps;
+  translated = externalApp.translate apps;
 
   # ---- user submodule (uniform across backends) ----
   userType = types.submodule {
@@ -182,42 +181,6 @@
       };
     };
   });
-
-  # kanidm always needs a scopeMap target group; fall back to "<name>-users".
-  kanidmGroupOf = n: a:
-    if a.accessGroup != null
-    then a.accessGroup
-    else "${n}-users";
-
-  # kanidm originLanding is a required string upstream; only forward it when the
-  # consumer set it, otherwise let lib.adapter default it to the first redirect.
-  kanidmSystemFor = n: a:
-    adapter.kanidmOAuth2System ({
-        inherit (a) displayName;
-        originUrl = a.redirectUris;
-        group = kanidmGroupOf n a;
-        public = !a.confidential;
-        inherit (a) basicSecretFile;
-        inherit (a) scopes;
-      }
-      // lib.optionalAttrs (a.originLanding != null) {inherit (a) originLanding;});
-
-  kanidmGroupNames = lib.unique (lib.concatMap (
-      n: lib.singleton (kanidmGroupOf n kanidmApps.${n}) ++ adapter.rauthyGroupsOf kanidmApps.${n}.users
-    )
-    (lib.attrNames kanidmApps));
-  unmanagedMembersFor = group:
-    lib.unique (lib.concatMap (
-        n: let
-          a = kanidmApps.${n};
-        in
-          lib.attrNames (lib.filterAttrs (_: u:
-            !(u.manageProfile or true)
-            && (u.present or true)
-            && builtins.elem group ([(kanidmGroupOf n a)] ++ (u.groups or [])))
-          a.users)
-      )
-      (lib.attrNames kanidmApps));
 in {
   options.services.provenance.externalApps = mkOption {
     type = types.attrsOf appType;
@@ -230,83 +193,12 @@ in {
   };
 
   config = mkIf (apps != {}) {
-    assertions =
-      # passwordInitByEmail is a rauthy-only flow.
-      lib.mapAttrsToList (n: a: {
-        assertion = a.backend == "rauthy" || !(adapter.anyEmailed a.users);
-        message = "services.provenance.externalApps.${n}: passwordInitByEmail users require backend = \"rauthy\" (kanidm has no emailed set-password flow). Either move the app to rauthy or give those users adapter.kanidmLogin.";
-      })
-      apps
-      # both backends need at least one redirect URI to register a client.
-      ++ lib.mapAttrsToList (n: a: {
-        assertion = a.redirectUris != [];
-        message = "services.provenance.externalApps.${n}: redirectUris must be set (the OIDC callback / kanidm originUrl).";
-      })
-      apps
-      # confidential kanidm clients need a basic-secret file.
-      ++ lib.mapAttrsToList (n: a: {
-        assertion = !(a.backend == "kanidm" && a.confidential && a.basicSecretFile == null);
-        message = "services.provenance.externalApps.${n}: a confidential kanidm client needs basicSecretFile (a runtime path, never a Nix store path).";
-      })
-      kanidmApps;
-
-    # Surface the mail-server dependency for emailed users until acknowledged.
-    warnings = lib.mapAttrsToList (
-      n: _: "services.provenance.externalApps.${n}: has passwordInitByEmail users — the Rauthy host needs SMTP (e.g. relaying through Stalwart) to deliver the set-password links. Set mailServerConfigured = true once that is wired to silence this warning."
-    ) (lib.filterAttrs (_: a: adapter.anyEmailed a.users && !a.mailServerConfigured) rauthyApps);
+    inherit (translated) assertions warnings;
 
     # ---- rauthy backend output ----
-    services.rauthy.provision = mkIf (rauthyApps != {}) {
-      clients =
-        lib.mapAttrs (_: a: {
-          name = a.displayName;
-          inherit (a) confidential;
-          enablePkce = true;
-          inherit (a) redirectUris;
-          inherit (a) postLogoutRedirectUris;
-          inherit (a) allowedOrigins;
-          inherit (a) scopes;
-          defaultScopes = a.scopes;
-        })
-        rauthyApps;
-
-      # Merge all rauthy apps' users (keyed by email). Distinct apps keying the
-      # same email is a real conflict (loud Nix merge error) — intentional. An
-      # app's accessGroup, when set, is applied to all its users.
-      users = mkMerge (lib.mapAttrsToList (
-          _: a:
-            adapter.rauthyUsers {
-              inherit (a) users;
-              inherit (a) loginUrl;
-              commonGroups = lib.optional (a.accessGroup != null) a.accessGroup;
-            }
-        )
-        rauthyApps);
-
-      # Provision only groups actually referenced: a non-null accessGroup plus any
-      # per-user groups. An app that gates access itself (accessGroup = null) adds
-      # no spurious group.
-      groups = lib.genAttrs (lib.unique (lib.concatMap (a: (lib.optional (a.accessGroup != null) a.accessGroup) ++ adapter.rauthyGroupsOf a.users) (lib.attrValues rauthyApps))) (_: {});
-    };
+    services.rauthy.provision = mkIf (translated.rauthy != {}) translated.rauthy;
 
     # ---- kanidm backend output ----
-    services.kanidm.provision = mkIf (kanidmApps != {}) {
-      systems.oauth2 = lib.mapAttrs kanidmSystemFor kanidmApps;
-
-      persons = mkMerge (lib.mapAttrsToList (
-          n: a:
-            adapter.kanidmPersons {
-              inherit (a) users;
-              group = kanidmGroupOf n a;
-            }
-        )
-        kanidmApps);
-
-      # Profile-owned users derive membership from persons. Existing host-owned
-      # users are attached directly so the app never emits an incomplete person.
-      groups = lib.genAttrs kanidmGroupNames (group: {
-        members = lib.mkAfter (unmanagedMembersFor group);
-      });
-    };
+    services.kanidm.provision = mkIf (translated.kanidm != {}) translated.kanidm;
   };
 }

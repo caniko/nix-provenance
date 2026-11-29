@@ -15,8 +15,26 @@
   passwords = import ./passwords.nix {inherit lib;};
   caddy = import ./caddy.nix {inherit lib;};
   ntfy = import ./ntfy.nix {inherit lib;};
+  credentials = import ./credentials.nix {inherit lib;};
+  externalApp = import ./external-app.nix {inherit lib adapter;};
+  oauth = import ./oauth.nix {inherit lib;};
+  mkTokenContract = import ./token-contract.nix {inherit lib credentials;};
 in {
-  inherit immich rauthy vikunja forgejo stalwart adapter passwords caddy ntfy;
+  inherit
+    immich
+    rauthy
+    vikunja
+    forgejo
+    stalwart
+    adapter
+    passwords
+    caddy
+    ntfy
+    credentials
+    externalApp
+    oauth
+    mkTokenContract
+    ;
 
   # Back-compat alias retained ONLY during the canix migration: the live consumer
   # historically called `lib.usersFromKanidmPersons` on the rauthy-provision
