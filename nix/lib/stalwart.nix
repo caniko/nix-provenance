@@ -128,15 +128,18 @@ in {
     };
 
   # Emit a Stalwart 0.16 OidcProvider registry update value. `encryptionKey`
-  # is required so an update never drops the credential while leaving the
-  # registry pointing at a removed file.
+  # must be a non-null Stalwart SecretKey object (e.g. from mkCredentialSecret
+  # or mkBindSecretFile) so an update never emits null or drops the key.
   oidcProvider = {
     encryptionKey,
     anonymousClientRegistration ? false,
     requireClientRegistration ? true,
-  }: {
-    inherit anonymousClientRegistration requireClientRegistration encryptionKey;
-  };
+  }:
+    if !(builtins.isAttrs encryptionKey && lib.isString (encryptionKey."@type" or null) && encryptionKey."@type" != "")
+    then throw "stalwart.oidcProvider: encryptionKey must be a non-null Stalwart SecretKey object (with @type)."
+    else {
+      inherit anonymousClientRegistration requireClientRegistration encryptionKey;
+    };
 
   # Emit a Domain.dkimManagement block for the registry apply format.
   # When set on a Domain along with dnsManagement=Automatic and

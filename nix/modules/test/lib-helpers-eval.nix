@@ -486,6 +486,8 @@ in
       filePath = "/run/credentials/stalwart.service/internal_oauth_key";
     };
   };
+  assert fails (swlib.oidcProvider {encryptionKey = null;});
+  assert fails (swlib.oidcProvider {encryptionKey = {};});
     pkgs.runCommand "lib-helpers-eval" {nativeBuildInputs = [pkgs.jq pkgs.gnugrep];} ''
       jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null
       jq -e '.version == 1 and .target.enrollment == "work"' ${oauthManifestFile} > /dev/null
