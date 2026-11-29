@@ -171,6 +171,58 @@
   in
     pkgs.writeText "${unitName manifest.target.user id}.json" (builtins.toJSON manifest);
 
+  ipv4Octet = "(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])";
+  isValidIpv4 = value:
+    builtins.match "${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}" value != null;
+  isHex16 = value:
+    builtins.match "[0-9a-fA-F]{1,4}" value != null;
+  # Match Rust std::net::Ipv6Addr::from_str without relying on builtins.fromTOML.
+  isValidIpv6 = host: let
+    halves = lib.splitString "::" host;
+    numHalves = builtins.length halves;
+  in
+    if numHalves == 1
+    then let
+      groups = lib.splitString ":" host;
+      hasIpv4 = lib.hasInfix "." (lib.last groups);
+    in
+      if hasIpv4
+      then
+        builtins.length groups
+        == 7
+        && lib.all isHex16 (lib.init groups)
+        && isValidIpv4 (lib.last groups)
+      else builtins.length groups == 8 && lib.all isHex16 groups
+    else if numHalves == 2
+    then let
+      leftStr = builtins.head halves;
+      rightStr = builtins.elemAt halves 1;
+      left =
+        if leftStr == ""
+        then []
+        else lib.splitString ":" leftStr;
+      right =
+        if rightStr == ""
+        then []
+        else lib.splitString ":" rightStr;
+      hasIpv4 = right != [] && lib.hasInfix "." (lib.last right);
+    in
+      if hasIpv4
+      then let
+        rightHex = lib.init right;
+      in
+        builtins.length left
+        + builtins.length rightHex
+        <= 5
+        && lib.all isHex16 (left ++ rightHex)
+        && isValidIpv4 (lib.last right)
+      else
+        builtins.length left
+        + builtins.length right
+        <= 7
+        && lib.all isHex16 (left ++ right)
+    else false;
+
   isValidPort = portStr:
     builtins.match "0*[1-9][0-9]{0,4}" portStr
     != null
@@ -188,7 +240,7 @@
       builtins.length parts
       == 2
       && host != ""
-      && (builtins.tryEval (builtins.deepSeq (lib.network.ipv6.fromString host) true)).success
+      && isValidIpv6 host
       && (tail == "" || (lib.hasPrefix ":" tail && isValidPort (lib.removePrefix ":" tail)))
     else let
       parts = lib.splitString ":" authority;

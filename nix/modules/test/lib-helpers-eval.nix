@@ -1136,6 +1136,10 @@ in
     ];
   }));
   assert oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[::1]:8443/";
+  assert oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[::ffff:192.0.2.128]/";
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[::ffff:00001]/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[::8000000000000000]/");
+  assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://[1:2:3:4:5:6:7::8]/");
   assert !(oauth.isSafeT3OriginUrl ["ws://" "wss://"] "wss://:443/");
   assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net\\evil");
   assert !(oauth.isSafeT3OriginUrl ["http://" "https://"] "https://atlas.example.ts.net:abc/");
