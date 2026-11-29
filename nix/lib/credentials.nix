@@ -70,11 +70,17 @@
 
   forbiddenExecChars = ["%" "$" "\\" "\"" "'" "*" "?" "[" "]" ";"];
 
-  # Strict allowlist: an effective ExecStart entry must begin directly with an
-  # unquoted literal absolute executable path and contain no quotes, backslashes,
-  # specifiers, environment variable substitutions (`$`), globs, command
-  # separators `;`, control chars, or leading/trailing whitespace anywhere in the
-  # entry.
+  # Strict syntactic allowlist: an effective ExecStart entry must begin directly
+  # with an unquoted literal absolute executable path and contain no quotes,
+  # backslashes, specifiers, environment variable substitutions (`$`), globs,
+  # command separators `;`, control chars, or leading/trailing whitespace
+  # anywhere in the entry.
+  #
+  # Unlike `isLiteralRuntimePath` and literal identifier validators (which reject
+  # Nix string context to keep runtime secrets out of store closures),
+  # `isLiteralExecEntry` is a pure boolean predicate over NixOS unit `ExecStart`
+  # commands that legitimately reference Nix store executables and non-secret
+  # store paths, so Nix string context is intentionally allowed.
   isLiteralExecEntry = entry:
     lib.isString entry
     && !(hasEdgeWhitespace entry)

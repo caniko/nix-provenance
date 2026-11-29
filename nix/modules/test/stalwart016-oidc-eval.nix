@@ -237,6 +237,44 @@
       }
     ];
   };
+  ctxPrefix = builtins.substring 0 0 "${./stalwart016-oidc-eval.nix}";
+  contextualObjectProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = ctxPrefix + "OidcProvider";
+        value.requireClientRegistration = true;
+      }
+    ];
+  };
+  contextualTypeProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = ctxPrefix + "update";
+        object = "OidcProvider";
+        value.requireClientRegistration = true;
+      }
+    ];
+  };
+  contextualIdProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        id = ctxPrefix + "singleton";
+        value.requireClientRegistration = true;
+      }
+    ];
+  };
+  unrelatedContextualRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "Authentication";
+        value.directoryId = ctxPrefix + "#kanidm";
+      }
+    ];
+  };
   invalidIdProviderRegistry = evaluate {
     services.stalwart016.provision.registryConfig = [
       {
@@ -419,6 +457,13 @@ in
   assert fails partialSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails extraFieldProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed validProviderRegistry == [];
+  assert failed unrelatedContextualRegistry == [];
+  assert failed contextualObjectProviderRegistry != [];
+  assert failed contextualTypeProviderRegistry != [];
+  assert failed contextualIdProviderRegistry != [];
+  assert fails contextualObjectProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails contextualTypeProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails contextualIdProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed invalidIdProviderRegistry != [];
   assert fails invalidIdProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed paddedDescriptionDir != [];

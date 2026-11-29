@@ -57,12 +57,19 @@
     else if !isOidcProviderOp op
     then true
     else
-      (
+      !(builtins.hasContext op.object)
+      && (
         builtins.attrNames op
         == ["@type" "object" "value"]
-        || (builtins.attrNames op == ["@type" "id" "object" "value"] && op.id == "singleton")
+        || (
+          builtins.attrNames op
+          == ["@type" "id" "object" "value"]
+          && op.id == "singleton"
+          && !(builtins.hasContext op.id)
+        )
       )
       && op."@type" == "update"
+      && !(builtins.hasContext op."@type")
       && isSafeProviderPayload op.value;
   postgres = cfg.datastore.postgresql;
   oidcDir = cfg.oidc.directory;

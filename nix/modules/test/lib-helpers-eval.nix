@@ -45,6 +45,10 @@
       ExecStart = "/bin/plain";
       User = "alice";
     };
+    "pkg-backed-alice".serviceConfig = {
+      ExecStart = "${pkgs.coreutils}/bin/true --version";
+      User = "alice";
+    };
     "plain-priv-bang".serviceConfig = {
       ExecStart = "!/bin/plain";
       User = "alice";
@@ -333,6 +337,17 @@ in
     template = "worker@";
   };
   assert creds.isLiteralExecEntry "/bin/worker --flag";
+  # Package-backed and contextual ExecStart commands are intentionally accepted
+  # as long as they satisfy the strict unquoted syntactic allowlist.
+  assert builtins.hasContext "${pkgs.coreutils}/bin/true --version";
+  assert creds.isLiteralExecEntry "${pkgs.coreutils}/bin/true --version";
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "pkg-backed-alice";
+    user = "alice";
+  };
+  assert builtins.hasContext (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/bin/worker --flag");
+  assert creds.isLiteralExecEntry (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/bin/worker --flag");
   assert !(creds.isLiteralExecEntry "!/bin/worker");
   assert !(creds.isLiteralExecEntry "/bin/true ; /bin/false");
   assert !(creds.isLiteralExecEntry "/bin/echo \"quoted\"");
