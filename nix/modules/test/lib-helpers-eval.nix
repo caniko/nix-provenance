@@ -1274,6 +1274,10 @@ in
   == "/run/t3/T3 [work]/pairing-code";
   # Credential-safe HTTP trust rules and bearer origin membership match
   # crates/provenance-t3-enroll/src/lib.rs Origin::ensure_credential_safe() and validate_desktop().
+  assert oauth.canonicalT3HttpOrigin "https://ONE.example:443/" == "https://one.example";
+  assert fails (oauth.canonicalT3HttpOrigin "https://example.com/path");
+  assert fails (oauth.canonicalT3HttpOrigin "localhost");
+  assert fails (oauth.canonicalT3HttpOrigin (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "https://example.com"));
   assert oauth.isCredentialSafeT3Origin "https://one.example/";
   assert oauth.isCredentialSafeT3Origin "http://localhost:8080/";
   assert oauth.isCredentialSafeT3Origin "http://127.0.0.1:8080/";

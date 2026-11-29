@@ -495,7 +495,9 @@
     && (parseT3HttpOrigin value).isCredentialSafe;
 
   canonicalT3HttpOrigin = value:
-    (parseT3HttpOrigin value).canonicalOrigin;
+    if !isSafeT3OriginUrl ["http://" "https://"] value
+    then throw "oauth.canonicalT3HttpOrigin: value must be a safe bare http(s) origin URL without credentials, query, fragment, path, whitespace, or Nix string context."
+    else (parseT3HttpOrigin value).canonicalOrigin;
 
   isMatchingT3BearerUrls = peerUrls: httpBaseUrl: wsBaseUrl:
     isCredentialSafeT3Origin httpBaseUrl
