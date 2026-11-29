@@ -1650,6 +1650,31 @@ in
         adapter = self.lib.adapter;
       };
       assert adapterEval.config.services.kanidm.provision.groups.internal-tool-users.members == ["dejana"];
+      assert let
+        lazyGateEval = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = {inherit self;};
+          modules = [
+            self.nixosModules.rauthy
+            self.nixosModules.externalApp
+            ({config, ...}: {
+              system.stateVersion = "25.11";
+              services.provenance.externalApps.rauthy-gated = {
+                enable = config.services.rauthy.provision.enable;
+                backend = "rauthy";
+                redirectUris = ["https://app.example.test/cb"];
+              };
+              services.provenance.externalApps.kanidm-gated = {
+                enable = config.services.kanidm.provision.enable;
+                backend = "kanidm";
+                redirectUris = ["https://app.example.test/cb"];
+              };
+            })
+          ];
+        };
+      in
+        !lazyGateEval.config.services.rauthy.provision.enable
+        && !lazyGateEval.config.services.kanidm.provision.enable;
         runCommand "adapter-module-eval" {} ''
           users=${lib.escapeShellArg rauthyUsers}
           rendered_state=$(cat ${lib.escapeShellArg renderedStateFile})

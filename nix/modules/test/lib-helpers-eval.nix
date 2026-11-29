@@ -312,7 +312,9 @@ in
     "/run/agenix/$KEY"
     "/run/agenix/key;other"
     ("/run/agenix/key" + builtins.fromJSON ''"\u00a0"'')
+    "/run/agenix/${builtins.baseNameOf "${./lib-helpers-eval.nix}"}"
   ];
+  assert builtins.hasContext "/run/agenix/${builtins.baseNameOf "${./lib-helpers-eval.nix}"}";
   assert creds.isPublicManifestPath "/nix/store/abc-manifest.json";
   assert creds.isPublicManifestPath manifest;
   assert !(creds.isPublicManifestPath "/etc/%d/bad.json");
@@ -491,6 +493,7 @@ in
   assert fails (creds.mkLoadCredential "api" "/run/agenix/api ");
   assert fails (creds.mkLoadCredential "api" "/run/agenix/api*");
   assert fails (creds.mkLoadCredential "api" "/run/agenix/\"api\"");
+  assert fails (creds.mkLoadCredential "api" "/run/agenix/${builtins.baseNameOf "${./lib-helpers-eval.nix}"}");
   assert fails (creds.mkCredentialManifest {
     inherit pkgs;
     name = "bad-val.json";
@@ -591,6 +594,15 @@ in
     readGroup = "nexus-readers";
   };
   assert listAudContract.audience == ["a" "b"] && listAudContract.readGroup == null && listAudContract.scopes == [];
+  assert (self.lib.mkTokenContract {
+    name = "underscore-group";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+    readGroup = "_nexus";
+  }).readGroup
+  == "_nexus";
   assert fails (self.lib.mkTokenContract {
     name = "bad/name";
     issuer = "https://auth.example.test";

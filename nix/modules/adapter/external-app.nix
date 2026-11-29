@@ -196,9 +196,14 @@ in {
     inherit (translated) assertions warnings;
 
     # ---- rauthy backend output ----
-    services.rauthy.provision = mkIf (translated.rauthy != {}) translated.rauthy;
+    services.rauthy.provision = mkIf (translated.rauthy != {}) {
+      inherit (translated.rauthy) clients users groups;
+    };
 
     # ---- kanidm backend output ----
-    services.kanidm.provision = mkIf (translated.kanidm != {}) translated.kanidm;
+    services.kanidm.provision = mkIf (translated.kanidm != {}) {
+      systems.oauth2 = translated.kanidm.systems.oauth2;
+      inherit (translated.kanidm) persons groups;
+    };
   };
 }

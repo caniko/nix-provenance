@@ -12,6 +12,7 @@
 
   isLiteralRuntimePath = value:
     lib.isString value
+    && !(builtins.hasContext value)
     && !(hasEdgeWhitespace value)
     && lib.hasPrefix "/" value
     && value != "/"
