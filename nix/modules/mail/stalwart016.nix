@@ -27,18 +27,24 @@
       lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace tail));
   isOidcProviderOp = op:
     builtins.isAttrs op && normalizeRegistryObject (op.object or null) == "oidcprovider";
-  isEncryptionKeyField = key: let
+  providerSecretFieldOf = key: let
     cleaned = lib.removePrefix "/" (swlib.trimRustWhitespace key);
     head = builtins.head (lib.splitString "/" cleaned);
     norm = lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace head));
   in
-    norm == "encryptionkey";
+    if norm == "encryptionkey"
+    then "encryptionKey"
+    else if norm == "signaturekey"
+    then "signatureKey"
+    else null;
   isSafeProviderPayload = payload:
     builtins.isAttrs payload
     && lib.all (
-      key:
-        if isEncryptionKeyField key
-        then key == "encryptionKey" && swlib.isValidProviderSecretKey payload.${key}
+      key: let
+        canonical = providerSecretFieldOf key;
+      in
+        if canonical != null
+        then key == canonical && swlib.isValidProviderSecretKey payload.${key}
         else true
     ) (builtins.attrNames payload);
   isSafeRegistryProviderOp = op:
@@ -204,7 +210,7 @@
   generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oidcDirectoryOps ++ oidcProviderOps ++ oauthClientOps;
   generatedPlanFile =
     if !(lib.all isSafeRegistryProviderOp cfg.provision.registryConfig)
-    then throw "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use an exact non-inline encryptionKey reference (File or EnvironmentVariable) and must not partially patch encryptionKey."
+    then throw "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use exact non-inline encryptionKey/signatureKey references (File or EnvironmentVariable) and must not partially patch secret keys."
     else
       pkgs.writeText "stalwart016-apply.ndjson"
       (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
@@ -884,7 +890,7 @@ in {
       }
       {
         assertion = lib.all isSafeRegistryProviderOp cfg.provision.registryConfig;
-        message = "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use an exact non-inline encryptionKey reference (File or EnvironmentVariable) and must not partially patch encryptionKey.";
+        message = "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use exact non-inline encryptionKey/signatureKey references (File or EnvironmentVariable) and must not partially patch secret keys.";
       }
     ];
 

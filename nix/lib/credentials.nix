@@ -3,11 +3,16 @@
 # Intended for Paradigm 2 owned flakes that bind credentials directly inside
 # their own NixOS modules.
 {lib}: let
-  forbiddenPathChars = [":" "%" "\\" "\"" "'" "*" "?" "[" "]"];
+  forbiddenPathChars = [":" "%" "$" ";" "\\" "\"" "'" "*" "?" "[" "]"];
+  unicodeWhitespaceChars = builtins.fromJSON ''
+    ["\t","\n","\u000b","\u000c","\r"," ","\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003","\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"]
+  '';
+  hasEdgeWhitespace = value:
+    lib.any (ws: lib.hasPrefix ws value || lib.hasSuffix ws value) unicodeWhitespaceChars;
 
   isLiteralRuntimePath = value:
     lib.isString value
-    && value == lib.strings.trim value
+    && !(hasEdgeWhitespace value)
     && lib.hasPrefix "/" value
     && value != "/"
     && value != "/nix/store"
@@ -25,8 +30,7 @@
     && (let
       path = toString value;
     in
-      path
-      == lib.strings.trim path
+      !(hasEdgeWhitespace path)
       && lib.hasPrefix "/" path
       && path != "/"
       && !lib.hasInfix "//" path
@@ -70,7 +74,7 @@
   # entry.
   isLiteralExecEntry = entry:
     lib.isString entry
-    && entry == lib.strings.trim entry
+    && !(hasEdgeWhitespace entry)
     && builtins.match ".*[[:cntrl:]].*" entry == null
     && !(lib.any (char: lib.hasInfix char entry) forbiddenExecChars)
     && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
@@ -82,6 +86,11 @@
     entries = effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null);
   in
     entries != [] && lib.all isLiteralExecEntry entries;
+
+  resolvedUnitName = services: key: let
+    svc = services.${key} or {};
+  in
+    svc.name or "${key}.service";
 
   isTemplateName = name: let
     prefix = lib.removeSuffix "@" name;
@@ -97,15 +106,17 @@
     expectedUser ? "%i",
   }:
     isTemplateName template
+    && resolvedUnitName services template == "${template}.service"
     && (expectedUser == "%i" || isSafeUser expectedUser)
     && hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
-  # Verify that `unit` defines a strict literal unquoted ExecStart path and
-  # explicitly pins `User` to `user` (or `%i` when the unit name carries a
-  # single `@<user>` template separator). Non-literal systemd ExecStart syntax
-  # (quotes, prefixes, specifiers, command separators) and template-inherited
-  # ownership are intentionally refused.
+  # Verify that `unit` defines a strict literal unquoted ExecStart path, emits
+  # the matching `<unit>.service` unit name, and explicitly pins `User` to
+  # `user` (or `%i` when the unit name carries a single `@<user>` template
+  # separator). Non-literal systemd ExecStart syntax (quotes, prefixes,
+  # specifiers, command separators) and template-inherited ownership are
+  # intentionally refused.
   isInstanceOwned = {
     services,
     unit,
@@ -116,6 +127,7 @@
     prefix = lib.removeSuffix "@${user}" unit;
   in
     isSafeUser user
+    && resolvedUnitName services unit == "${unit}.service"
     && hasLiteralExecStart services unit
     && (
       explicitUser

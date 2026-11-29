@@ -86,6 +86,20 @@
       ExecStart = "/bin/worker";
       User = "%i";
     };
+    "renamed-template@" = {
+      name = "other@.service";
+      serviceConfig = {
+        ExecStart = "/bin/worker";
+        User = "%i";
+      };
+    };
+    "renamed@alice" = {
+      name = "renamed@bob.service";
+      serviceConfig = {
+        ExecStart = "/bin/worker";
+        User = "%i";
+      };
+    };
     "double@at@alice".serviceConfig = {
       ExecStart = "/bin/worker";
       User = "%i";
@@ -275,10 +289,16 @@ in
     "/run/agenix/key[0]"
     "/run/agenix/\"key\""
     "/run/agenix/'key'"
+    "/run/agenix/$KEY"
+    "/run/agenix/key;other"
+    ("/run/agenix/key" + builtins.fromJSON ''"\u00a0"'')
   ];
   assert creds.isPublicManifestPath "/nix/store/abc-manifest.json";
   assert creds.isPublicManifestPath manifest;
   assert !(creds.isPublicManifestPath "/etc/%d/bad.json");
+  assert !(creds.isPublicManifestPath "/etc/$MANIFEST/bad.json");
+  assert !(creds.isPublicManifestPath "/etc/bad;manifest.json");
+  assert !(creds.isPublicManifestPath ("/etc/manifest.json" + builtins.fromJSON ''"\u00a0"''));
   assert !(creds.isPublicManifestPath "/etc/manifest*.json");
   assert !(creds.isPublicManifestPath "/etc/\"manifest\".json");
   assert !(creds.isPublicManifestPath ["/etc/manifest.json"]);
@@ -300,6 +320,7 @@ in
   assert !(creds.isLiteralExecEntry "/bin/echo one\\two");
   assert !(creds.isLiteralExecEntry "/bin/echo $LANG");
   assert !(creds.isLiteralExecEntry "/bin/echo \${LANG}");
+  assert !(creds.isLiteralExecEntry ("/bin/echo word" + builtins.fromJSON ''"\u00a0"''));
   assert !(creds.isTemplateOwned {
     services = mockServices;
     template = "template-specifier@";
@@ -309,6 +330,15 @@ in
     services = mockServices;
     template = "non-template";
     expectedUser = "%i";
+  });
+  assert !(creds.isTemplateOwned {
+    services = mockServices;
+    template = "renamed-template@";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "renamed@alice";
+    user = "alice";
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;

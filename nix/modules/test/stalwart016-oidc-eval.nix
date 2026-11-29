@@ -161,6 +161,27 @@
       }
     ];
   };
+  inlineSignatureKeyRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value.signatureKey = {
+          "@type" = "Text";
+          secret = "inline-signature-must-fail";
+        };
+      }
+    ];
+  };
+  partialSignatureKeyRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value."signatureKey/secret" = "inline-signature-must-fail";
+      }
+    ];
+  };
   extraFieldProviderRegistry = evaluate {
     services.stalwart016.provision.registryConfig = [
       {
@@ -327,12 +348,16 @@ in
   assert failed nbspAliasProviderRegistry != [];
   assert failed createShapedProviderRegistry != [];
   assert failed partialPatchProviderRegistry != [];
+  assert failed inlineSignatureKeyRegistry != [];
+  assert failed partialSignatureKeyRegistry != [];
   assert failed extraFieldProviderRegistry != [];
   assert fails inlineValueProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails aliasInlineProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails nbspAliasProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails createShapedProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails partialPatchProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails inlineSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails partialSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails extraFieldProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed validProviderRegistry == [];
   assert failed emptyClaimsDir != [];
