@@ -93,6 +93,22 @@
       encryptionKeyFile = "/run/agenix/key*";
     };
   };
+  inlineValueProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value = {
+          anonymousClientRegistration = false;
+          requireClientRegistration = true;
+          encryptionKey = {
+            "@type" = "Value";
+            secret = "inline-secret-must-fail";
+          };
+        };
+      }
+    ];
+  };
   collidingCred = evaluate {
     services.stalwart016 = {
       credentials.internal_oauth_key = "/run/agenix/other";
@@ -197,6 +213,7 @@ in
   assert failed quotedKey != [];
   assert failed disabledProviderWithKey == [];
   assert failed disabledProviderInvalidKey != [];
+  assert failed inlineValueProviderRegistry != [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];
   assert failed collidingPgCred != [];

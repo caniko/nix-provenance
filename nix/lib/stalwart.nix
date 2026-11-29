@@ -1,4 +1,7 @@
-{lib}: let
+{
+  lib,
+  credentials ? import ./credentials.nix {inherit lib;},
+}: let
   # 0.16 registry SET fields serialise as objects `{ "<value>" = true; }`, not JSON
   # arrays (verified against the 0.16.7 binary in phase 06; arrays are rejected).
   toSet = xs: lib.genAttrs xs (_: true);
@@ -7,12 +10,19 @@
     "@type" = "File";
     inherit filePath;
   };
-  isValidSecretKey = key:
+  # Store-rendered OidcProvider plans must never embed inline secret values or
+  # Nix store paths; accept only File (literal runtime path) or
+  # EnvironmentVariable (safe variable name).
+  isValidProviderSecretKey = key:
     builtins.isAttrs key
     && (
-      ((key."@type" or null) == "File" && lib.isString (key.filePath or null) && key.filePath != "")
-      || ((key."@type" or null) == "EnvironmentVariable" && lib.isString (key.variableName or null) && key.variableName != "")
-      || ((key."@type" or null) == "Value" && lib.isString (key.secret or null) && key.secret != "")
+      ((key."@type" or null) == "File" && credentials.isLiteralRuntimePath (key.filePath or null))
+      || (
+        (key."@type" or null)
+        == "EnvironmentVariable"
+        && lib.isString (key.variableName or null)
+        && builtins.match "[A-Za-z_][A-Za-z0-9_]*" key.variableName != null
+      )
     );
 in {
   inherit credentialPath mkBindSecretFile;
@@ -135,16 +145,16 @@ in {
     };
 
   # Emit a Stalwart 0.16 OidcProvider registry update value. `encryptionKey`
-  # must be a valid Stalwart SecretKey object (File with filePath,
-  # EnvironmentVariable with variableName, or Value with secret) so an update
-  # never emits null or a malformed object.
+  # must be a non-inline Stalwart SecretKey reference (File with a literal
+  # runtime filePath outside the Nix store, or EnvironmentVariable with a valid
+  # variableName) so store-rendered apply plans never contain inline secrets.
   oidcProvider = {
     encryptionKey,
     anonymousClientRegistration ? false,
     requireClientRegistration ? true,
   }:
-    if !isValidSecretKey encryptionKey
-    then throw "stalwart.oidcProvider: encryptionKey must be a valid Stalwart SecretKey object (File/filePath, EnvironmentVariable/variableName, or Value/secret)."
+    if !isValidProviderSecretKey encryptionKey
+    then throw "stalwart.oidcProvider: encryptionKey must be a non-inline Stalwart SecretKey reference (File with literal runtime filePath, or EnvironmentVariable with valid variableName)."
     else {
       inherit anonymousClientRegistration requireClientRegistration encryptionKey;
     };

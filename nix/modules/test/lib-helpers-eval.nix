@@ -78,6 +78,18 @@
       ExecStart = "/bin/percent";
       User = "%i";
     };
+    "template-specifier@".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%n";
+    };
+    "double@at@alice".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
+    "@alice".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
     "provenance-oauth-alice-openai".serviceConfig.ExecStart = "/bin/oauth";
     "agenix-install-secrets".serviceConfig.ExecStart = "/bin/agenix-install";
     "agenix-chown".serviceConfig.ExecStart = "/bin/agenix-chown";
@@ -273,6 +285,24 @@ in
     services = mockServices;
     template = "worker@";
   };
+  assert creds.isLiteralExecEntry "/bin/worker --flag";
+  assert !(creds.isLiteralExecEntry "!/bin/worker");
+  assert !(creds.isLiteralExecEntry "/bin/true ; /bin/false");
+  assert !(creds.isTemplateOwned {
+    services = mockServices;
+    template = "template-specifier@";
+    expectedUser = "%n";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "double@at@alice";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "@alice";
+    user = "alice";
+  });
   assert creds.isInstanceOwned {
     services = mockServices;
     unit = "worker@alice";
@@ -556,6 +586,24 @@ in
       filePath = "";
     };
   });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = "File";
+      filePath = ./lib-helpers-eval.nix;
+    };
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = "File";
+      filePath = "/nix/store/x-oauth-key";
+    };
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretValue "inline-oauth-key";
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretEnv "BAD-NAME";
+  });
   assert (swlib.oidcProvider {
     encryptionKey = swlib.mkBindSecretEnv "OAUTH_KEY";
   }).encryptionKey
@@ -563,6 +611,54 @@ in
     "@type" = "EnvironmentVariable";
     variableName = "OAUTH_KEY";
   };
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        pairingCodeFile = ./lib-helpers-eval.nix;
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        pairingCodeFile = "/nix/store/x-pairing-code";
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.bearer = {
+          httpBaseUrl = "https://peer.example.test";
+          wsBaseUrl = "wss://peer.example.test";
+          credentialFile = ./lib-helpers-eval.nix;
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.ssh = {
+          alias = "peer";
+          hostname = "peer.example.test";
+          credentialFile = ./lib-helpers-eval.nix;
+        };
+      }
+    ];
+  }));
   assert !(lib.hasInfix "/bin/printf" (ntfyLib.tokenGenerator {inherit pkgs;}));
     pkgs.runCommand "lib-helpers-eval" {nativeBuildInputs = [pkgs.jq pkgs.gnugrep];} ''
       jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null

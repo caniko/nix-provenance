@@ -85,16 +85,15 @@
     template,
     expectedUser ? "%i",
   }:
-    lib.isString expectedUser
-    && expectedUser != ""
+    (expectedUser == "%i" || isSafeUser expectedUser)
     && hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
   # Verify that `unit` defines a strict literal unquoted ExecStart path and
-  # explicitly pins `User` to `user` (or `%i` when the unit name carries
-  # `@<user>`). Non-literal systemd ExecStart syntax (quotes, prefixes,
-  # specifiers, command separators) and template-inherited ownership are
-  # intentionally refused.
+  # explicitly pins `User` to `user` (or `%i` when the unit name carries a
+  # single `@<user>` template separator). Non-literal systemd ExecStart syntax
+  # (quotes, prefixes, specifiers, command separators) and template-inherited
+  # ownership are intentionally refused.
   isInstanceOwned = {
     services,
     unit,
@@ -102,10 +101,21 @@
   }: let
     svcCfg = (services.${unit} or {}).serviceConfig or {};
     explicitUser = svcCfg.User or null;
+    prefix = lib.removeSuffix "@${user}" unit;
   in
     isSafeUser user
     && hasLiteralExecStart services unit
-    && (explicitUser == user || (explicitUser == "%i" && lib.hasSuffix "@${user}" unit));
+    && (
+      explicitUser
+      == user
+      || (
+        explicitUser
+        == "%i"
+        && lib.hasSuffix "@${user}" unit
+        && prefix != ""
+        && !(lib.hasInfix "@" prefix)
+      )
+    );
 
   mkLoadCredential = name: path:
     if !isSafeName name
@@ -203,6 +213,7 @@ in {
     isSafeName
     hasService
     hasExecStart
+    isLiteralExecEntry
     isTemplateOwned
     isInstanceOwned
     mkLoadCredential

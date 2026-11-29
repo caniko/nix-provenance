@@ -1,8 +1,18 @@
 # Pure-Nix OAuth enrollment and native T3 enrollment manifest primitives.
 # Shared by `nixosModules.oauth`, `homeModules.oauth`,
 # `nixosModules.t3Enrollment`, and Paradigm 2 owned flakes.
-{lib}: let
+{
+  lib,
+  credentials ? import ./credentials.nix {inherit lib;},
+}: let
   enrollmentIdPattern = import ./oauth-enrollment-id-pattern.nix;
+
+  validateOptionalRuntimePath = field: value:
+    if value == null
+    then null
+    else if credentials.isLiteralRuntimePath value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a literal absolute runtime path string outside the Nix store.";
 
   supportedProfiles = {
     openai = ["chatgpt" "opencode"];
@@ -69,7 +79,7 @@
         environmentId = peer.environmentId or null;
         inherit (peer) access;
         urls = peer.urls or [];
-        pairingCodeFile = peer.pairingCodeFile or null;
+        pairingCodeFile = validateOptionalRuntimePath "pairingCodeFile" (peer.pairingCodeFile or null);
         owner =
           if (peer.owner or null) == null
           then null
@@ -85,7 +95,7 @@
               then null
               else {
                 inherit (peer.desktop.bearer) httpBaseUrl wsBaseUrl;
-                credentialFile = peer.desktop.bearer.credentialFile or null;
+                credentialFile = validateOptionalRuntimePath "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
               };
             ssh =
               if (peer.desktop.ssh or null) == null
@@ -94,7 +104,7 @@
                 inherit (peer.desktop.ssh) alias hostname;
                 username = peer.desktop.ssh.username or null;
                 port = peer.desktop.ssh.port or null;
-                credentialFile = peer.desktop.ssh.credentialFile or null;
+                credentialFile = validateOptionalRuntimePath "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
           };
       })

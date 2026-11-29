@@ -836,6 +836,17 @@ in {
             && !(builtins.elem oidcProv.encryptionKeyCredential effectiveImportCredentials));
         message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";
       }
+      {
+        assertion =
+          lib.all (
+            op:
+              (op.object or null)
+              != "OidcProvider"
+              || !((op.value.encryptionKey."@type" or null) == "Value")
+          )
+          cfg.provision.registryConfig;
+        message = "services.stalwart016.oidc: provision.registryConfig must not pass inline Value secrets for OidcProvider.encryptionKey (use File or EnvironmentVariable).";
+      }
     ];
 
     environment.etc."stalwart016/config.json".source = bootstrapConfig;
