@@ -243,6 +243,13 @@
       description = " Mail OIDC ";
     };
   };
+  renamedStalwartUnit = evaluate {
+    systemd.services.stalwart.name = lib.mkForce "renamed-stalwart.service";
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+  };
   emptyClaimsDir = evaluate {
     services.stalwart016.oidc.directory = {
       enable = true;
@@ -401,6 +408,7 @@ in
   assert failed invalidIdProviderRegistry != [];
   assert fails invalidIdProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed paddedDescriptionDir != [];
+  assert failed renamedStalwartUnit != [];
   assert failed emptyClaimsDir != [];
   assert failed unicodeWsClaimsDir != [];
   assert failed whitespaceAudienceDir != [];

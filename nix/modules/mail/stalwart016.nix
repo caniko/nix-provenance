@@ -893,6 +893,13 @@ in {
         message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";
       }
       {
+        assertion =
+          oidcProv.encryptionKeyFile
+          == null
+          || (config.systemd.services.stalwart.name or "stalwart.service") == "stalwart.service";
+        message = "services.stalwart016.oidc.provider: systemd.services.stalwart.name must remain \"stalwart.service\" while encryptionKeyFile is bound so /run/credentials/stalwart.service/<credential> matches the unit.";
+      }
+      {
         assertion = lib.all isSafeRegistryProviderOp cfg.provision.registryConfig;
         message = "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use exact non-inline encryptionKey/signatureKey references (File or EnvironmentVariable) and must not partially patch secret keys.";
       }
