@@ -1088,6 +1088,65 @@ in
   };
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
+    baseDir = ./lib-helpers-eval.nix;
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/nix/store/x-t3-state";
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/home/alice/.t3";
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        owner = {
+          host = "atlas";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = ./lib-helpers-eval.nix;
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        owner = {
+          host = "atlas";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/nix/store/x-t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        owner = {
+          host = "atlas";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/var/lib/t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    t3 = ./lib-helpers-eval.nix;
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
     baseDir = "/home/alice/.t3";
     peers = [
       {

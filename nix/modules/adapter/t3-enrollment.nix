@@ -23,9 +23,6 @@
     && !(lib.hasSuffix "/.." value)
     && builtins.match ".*[[:cntrl:]].*" value == null;
 
-  inNixStore = value:
-    value == "/nix/store" || lib.hasPrefix "/nix/store/" value;
-
   commandPath = value:
     lib.isString value
     && value != ""
@@ -237,7 +234,7 @@ in {
         message = "nix-provenance.t3Enrollment may only enroll an existing Unix user.";
       }
       {
-        assertion = absolutePath cfg.baseDir && !(inNixStore cfg.baseDir);
+        assertion = privatePath cfg.baseDir;
         message = "nix-provenance.t3Enrollment.baseDir must be an explicit absolute runtime path outside the Nix store.";
       }
       {
@@ -246,7 +243,7 @@ in {
             peer:
               peer.owner
               == null
-              || (absolutePath peer.owner.t3 && absolutePath peer.owner.baseDir && !(inNixStore peer.owner.baseDir))
+              || (absolutePath peer.owner.t3 && privatePath peer.owner.baseDir)
           )
           cfg.peers;
         message = "nix-provenance.t3Enrollment owner t3/baseDir must be explicit absolute paths; baseDir must stay outside the Nix store.";

@@ -7,12 +7,20 @@
 }: let
   enrollmentIdPattern = import ./oauth-enrollment-id-pattern.nix;
 
+  validateRuntimePath = field: value:
+    if credentials.isLiteralRuntimePath value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a literal absolute runtime path string outside the Nix store.";
+
   validateOptionalRuntimePath = field: value:
     if value == null
     then null
-    else if credentials.isLiteralRuntimePath value
+    else validateRuntimePath field value;
+
+  validateCommandString = field: value:
+    if lib.isString value && value != ""
     then value
-    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a literal absolute runtime path string outside the Nix store.";
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a non-empty command string.";
 
   supportedProfiles = {
     openai = ["chatgpt" "opencode"];
@@ -127,7 +135,13 @@
     desktop ? null,
     peers ? [],
   }: {
-    inherit user baseDir t3 desktop;
+    inherit user;
+    baseDir = validateRuntimePath "baseDir" baseDir;
+    t3 = validateCommandString "t3" t3;
+    desktop =
+      if desktop == null
+      then null
+      else validateCommandString "desktop" desktop;
     peers =
       map (peer: {
         environmentId = peer.environmentId or null;
@@ -138,7 +152,9 @@
           if (peer.owner or null) == null
           then null
           else {
-            inherit (peer.owner) host t3 baseDir;
+            inherit (peer.owner) host;
+            t3 = validateCommandString "owner.t3" peer.owner.t3;
+            baseDir = validateRuntimePath "owner.baseDir" peer.owner.baseDir;
           };
         desktop =
           if (peer.desktop or null) == null
