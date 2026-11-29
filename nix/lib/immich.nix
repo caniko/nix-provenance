@@ -1,4 +1,32 @@
-{lib}: {
+{lib}: let
+  provisionTokenPatch = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token.patch;
+  provisionTokenPatches = {
+    legacy = provisionTokenPatch;
+    esm = ../../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token-3.3.patch;
+  };
+  # Immich 3.3.0 switched server imports to NodeNext `.js` specifiers;
+  # 3.1.x and 3.2.x keep extensionless imports.
+  provisionTokenPatchFor = version:
+    if lib.versionAtLeast version "3.3.0"
+    then provisionTokenPatches.esm
+    else provisionTokenPatches.legacy;
+in {
+  inherit provisionTokenPatch provisionTokenPatches provisionTokenPatchFor;
+
+  # Override an Immich package derivation to include the matching
+  # trusted-local-provision-token patch for its final upstream version.
+  patchPackage = immich:
+    immich.overrideAttrs (finalAttrs: prevAttrs: let
+      prevPatches =
+        if (prevAttrs.patches or null) == null
+        then []
+        else prevAttrs.patches;
+    in {
+      patches =
+        prevPatches
+        ++ [(provisionTokenPatchFor (finalAttrs.version or prevAttrs.version or immich.version))];
+    });
+
   usersFromKanidmPersons = {
     persons,
     group ? "immich-users",

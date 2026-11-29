@@ -4,9 +4,27 @@
   pkgs,
   ...
 }: let
-  inherit (lib) mkEnableOption mkIf mkOption types;
+  inherit (lib) mkEnableOption mkIf mkMerge mkOption types;
   cfg = config.services.vikunja.oidc;
+  mailerCfg = config.services.vikunja.mailer;
+  creds = self.lib.credentials;
   envFile = "/run/vikunja-oidc/env";
+  mailerPasswordCheck = pkgs.writeShellScript "vikunja-check-mailer-password" ''
+    set -eu
+    pw_file="$CREDENTIALS_DIRECTORY/mailer-password"
+    if [ ! -r "$pw_file" ]; then
+      echo "vikunja: mailer password credential is not readable" >&2
+      exit 1
+    fi
+    if [ "$(${pkgs.coreutils}/bin/tr -cd '\r' < "$pw_file" | ${pkgs.coreutils}/bin/wc -c)" -ne 0 ]; then
+      echo "vikunja: mailer password credential contains CR (CRLF); use LF-only line endings" >&2
+      exit 1
+    fi
+    if [ -z "$(${pkgs.coreutils}/bin/tr -d '\n' < "$pw_file")" ]; then
+      echo "vikunja: mailer password credential is empty" >&2
+      exit 1
+    fi
+  '';
 in {
   # Vikunja OIDC is config-only: Vikunja self-registers/link users through
   # OIDC, while team membership is managed out-of-band by vikunja-provision.
@@ -69,60 +87,110 @@ in {
     };
   };
 
-  config = mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = config.services.vikunja.enable;
-        message = "services.vikunja.oidc requires services.vikunja.enable = true.";
-      }
-      {
-        assertion = cfg.usernamefallback == cfg.emailfallback;
-        message = "services.vikunja.oidc.usernamefallback and emailfallback must be set together (Vikunja links accounts only when both are true).";
-      }
-    ];
+  options.services.vikunja.mailer = {
+    enable = mkEnableOption "declarative Vikunja SMTP credential loading";
 
-    services.vikunja = {
-      settings.auth = {
-        local.enabled = lib.mkDefault true;
-        openid = {
-          enabled = true;
-          providers.${cfg.providerId} = {
-            name = cfg.displayName;
-            authurl = cfg.authUrl;
-            clientid = cfg.clientId;
-            scope = cfg.scope;
-            inherit (cfg) usernamefallback emailfallback;
-            forceuserinfo = cfg.forceUserInfo;
+    username = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "noreply@example.com";
+      description = "Optional SMTP username written to services.vikunja.settings.mailer.username.";
+    };
+
+    passwordFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "Literal absolute runtime path to the SMTP password file (never a Nix store path), loaded via systemd LoadCredential on vikunja.service and passed by path via VIKUNJA_MAILER_PASSWORD_FILE=%d/mailer-password.";
+    };
+  };
+
+  config = mkMerge [
+    (mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = config.services.vikunja.enable;
+          message = "services.vikunja.oidc requires services.vikunja.enable = true.";
+        }
+        {
+          assertion = cfg.usernamefallback == cfg.emailfallback;
+          message = "services.vikunja.oidc.usernamefallback and emailfallback must be set together (Vikunja links accounts only when both are true).";
+        }
+      ];
+
+      services.vikunja = {
+        settings.auth = {
+          local.enabled = lib.mkDefault true;
+          openid = {
+            enabled = true;
+            providers.${cfg.providerId} = {
+              name = cfg.displayName;
+              authurl = cfg.authUrl;
+              clientid = cfg.clientId;
+              scope = cfg.scope;
+              inherit (cfg) usernamefallback emailfallback;
+              forceuserinfo = cfg.forceUserInfo;
+            };
           };
+        };
+
+        environmentFiles = [envFile];
+      };
+
+      systemd.services.vikunja-oidc-env = {
+        description = "Render Vikunja OIDC client secret to an env file";
+        before = ["vikunja.service"];
+        path = [pkgs.coreutils];
+        script = ''
+          set -eu
+          umask 077
+
+          secret="$(tr -d '\n' < ${lib.escapeShellArg (toString cfg.clientSecretFile)})"
+          printf 'VIKUNJA_AUTH_OPENID_PROVIDERS_${lib.toUpper cfg.providerId}_CLIENTSECRET=%s\n' "$secret" > ${envFile}.tmp
+          mv ${envFile}.tmp ${envFile}
+        '';
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+          RuntimeDirectory = "vikunja-oidc";
+          RuntimeDirectoryMode = "0700";
         };
       };
 
-      environmentFiles = [envFile];
-    };
-
-    systemd.services.vikunja-oidc-env = {
-      description = "Render Vikunja OIDC client secret to an env file";
-      before = ["vikunja.service"];
-      path = [pkgs.coreutils];
-      script = ''
-        set -eu
-        umask 077
-
-        secret="$(tr -d '\n' < ${lib.escapeShellArg (toString cfg.clientSecretFile)})"
-        printf 'VIKUNJA_AUTH_OPENID_PROVIDERS_${lib.toUpper cfg.providerId}_CLIENTSECRET=%s\n' "$secret" > ${envFile}.tmp
-        mv ${envFile}.tmp ${envFile}
-      '';
-      serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        RuntimeDirectory = "vikunja-oidc";
-        RuntimeDirectoryMode = "0700";
+      systemd.services.vikunja = {
+        after = ["vikunja-oidc-env.service"];
+        requires = ["vikunja-oidc-env.service"];
       };
-    };
+    })
+    (mkIf mailerCfg.enable {
+      assertions = [
+        {
+          assertion = config.services.vikunja.enable;
+          message = "services.vikunja.mailer requires services.vikunja.enable = true.";
+        }
+        {
+          assertion = mailerCfg.passwordFile != null && creds.isLiteralRuntimePath mailerCfg.passwordFile;
+          message = "services.vikunja.mailer.passwordFile must be a literal absolute runtime path outside the Nix store.";
+        }
+        {
+          assertion = mailerCfg.username == null || builtins.match ".*[[:cntrl:]].*" mailerCfg.username == null;
+          message = "services.vikunja.mailer.username must not contain control characters.";
+        }
+      ];
 
-    systemd.services.vikunja = {
-      after = ["vikunja-oidc-env.service"];
-      requires = ["vikunja-oidc-env.service"];
-    };
-  };
+      services.vikunja.settings.mailer = lib.mkIf (mailerCfg.username != null) {
+        inherit (mailerCfg) username;
+      };
+
+      systemd.services.vikunja = {
+        # Pass only the credential path (never the secret) to the unit so
+        # `/etc/vikunja/config.yaml` remains usable by local CLI commands
+        # outside `vikunja.service` (e.g. `vikunja user list`).
+        environment.VIKUNJA_MAILER_PASSWORD_FILE = creds.credentialDirPath "mailer-password";
+        serviceConfig = {
+          LoadCredential = lib.optional (mailerCfg.passwordFile != null) (creds.mkLoadCredential "mailer-password" mailerCfg.passwordFile);
+          ExecStartPre = [mailerPasswordCheck];
+        };
+      };
+    })
+  ];
 }

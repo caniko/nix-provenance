@@ -15,6 +15,11 @@
       clientId = "vikunja";
       clientSecretFile = "/run/secrets/vikunja-oidc-client-secret";
     };
+    mailer = {
+      enable = true;
+      username = "noreply@example.com";
+      passwordFile = "/run/agenix/vikunja-smtp-password";
+    };
   };
 
   system.stateVersion = lib.mkDefault "25.11";

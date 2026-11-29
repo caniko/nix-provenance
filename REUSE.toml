@@ -143,9 +143,12 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = [
-  "nix/modules/adapter/roborev-credentials.nix",
-  "nix/modules/test/roborev-credentials-eval.nix",
-  "docs/src/guides/roborev-credentials.md",
+  "nix/lib/credentials.nix",
+  "nix/lib/external-app.nix",
+  "nix/lib/oauth.nix",
+  "nix/lib/token-contract.nix",
+  "nix/modules/test/lib-helpers-eval.nix",
+  "nix/modules/test/stalwart016-oidc-eval.nix",
 ]
 SPDX-FileCopyrightText = "Can H. Tartanoglu"
 SPDX-License-Identifier = "MIT OR Apache-2.0"

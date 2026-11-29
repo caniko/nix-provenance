@@ -1,7 +1,20 @@
 {lib}: let
   tokenPattern = "^tk_[A-Za-z0-9]{29}$";
+
+  # agenix-rekey compatible generator.script function producing a valid ntfy
+  # token matching `tokenPattern` (^tk_[A-Za-z0-9]{29}$). Safe under
+  # `set -euo pipefail` (no SIGPIPE from piping /dev/urandom into head) and
+  # uses shell builtin `printf` so the token never appears in external argv.
+  tokenGenerator = {pkgs, ...}: ''
+    tok=""
+    while [ "''${#tok}" -lt 29 ]; do
+      chunk="$(LC_ALL=C ${pkgs.coreutils}/bin/dd if=/dev/urandom bs=256 count=1 2>/dev/null | ${pkgs.coreutils}/bin/tr -dc 'A-Za-z0-9')"
+      tok="$tok$chunk"
+    done
+    printf 'tk_%.29s' "$tok"
+  '';
 in {
-  inherit tokenPattern;
+  inherit tokenPattern tokenGenerator;
 
   # Shell that reads plaintext from runtime files and writes ntfy's
   # NTFY_AUTH_USERS / NTFY_AUTH_TOKENS env file to `out`. Nothing here sees a

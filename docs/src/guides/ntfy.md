@@ -34,3 +34,7 @@ store paths (assertion). Anonymous access is denied by default
 Scope: ntfy has no OIDC/SSO, so this is the identity-model exception in
 `AGENTS.md`. `NTFY_AUTH_USERS` (bcrypt hashes) and `NTFY_AUTH_TOKENS` go through
 the `EnvironmentFile` because that is ntfy's only declarative interface.
+
+For `agenix-rekey` token generation, `lib.ntfy.tokenGenerator` produces a
+compliant `^tk_[A-Za-z0-9]{29}$` token and `nixosModules.ntfy` registers it as
+`age.generators.ntfy-token` automatically when `agenix-rekey` is imported.

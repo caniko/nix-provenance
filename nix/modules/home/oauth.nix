@@ -7,7 +7,7 @@
 }: let
   cfg = config.nix-provenance.oauth;
   chat = config.nix-provenance.opencode.chatgpt;
-  enrollmentIdPattern = import ../../lib/oauth-enrollment-id-pattern.nix;
+  oauthLib = (self.lib or {}).oauth or (import ../../lib/oauth.nix {inherit lib;});
   adapter = self.packages.${pkgs.stdenv.hostPlatform.system}.oauth-adapters;
   openCodeEnabled = lib.attrByPath ["programs" "opencode" "enable"] false config;
   ompEnabled = lib.attrByPath ["programs" "omp" "enable"] false config;
@@ -129,10 +129,8 @@ in {
           assertion = lib.all (id: let
             account = cfg.accounts.${id};
           in
-            builtins.match enrollmentIdPattern id
-            != null
-            && ((account.provider == "openai" && builtins.elem account.profile ["chatgpt" "opencode"])
-              || (account.provider == "google" && builtins.elem account.profile ["antigravity" "drive" "drive-file"]))) (builtins.attrNames cfg.accounts);
+            oauthLib.isValidEnrollmentId id
+            && oauthLib.isValidProviderProfile account.provider account.profile) (builtins.attrNames cfg.accounts);
           message = "provenance OAuth Home Manager bindings need a simple enrollment ID and a supported provider/profile pair.";
         }
       ];

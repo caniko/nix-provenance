@@ -5,59 +5,19 @@
   ...
 }: let
   cfg = config.services.nix-provenance.t3Enrollment;
+  oauthLib = (self.lib or {}).oauth or (import ../../lib/oauth.nix {inherit lib;});
 
   # Secret files stay in private runtime storage. Paths may be declared here;
   # their contents never enter the Nix store or this manifest.
-  privatePath = value:
-    lib.isString value
-    && lib.hasPrefix "/" value
-    && value != "/"
-    && !(value == "/nix/store" || lib.hasPrefix "/nix/store/" value)
-    && !lib.hasInfix "//" value
-    && !lib.hasInfix "/./" value
-    && !lib.hasInfix "/../" value
-    && !(lib.hasSuffix "/." value)
-    && !(lib.hasSuffix "/.." value)
-    && builtins.match ".*[[:cntrl:]].*" value == null
-    && !(lib.any (char: lib.hasInfix char value) ["%" ":" "\\"]);
+  privatePath = oauthLib.isT3PrivateFilePath;
+  absolutePath = oauthLib.isAbsolutePath;
+  runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
+  commandPath = oauthLib.isCommandPath;
+  credentialSafeOrigin = oauthLib.isCredentialSafeT3Origin;
+  canonicalOrigin = oauthLib.canonicalT3HttpOrigin;
+  matchingBearerUrls = oauthLib.isMatchingT3BearerUrls;
 
-  absolutePath = value:
-    lib.isString value
-    && lib.hasPrefix "/" value
-    && value != "/"
-    && !lib.hasInfix "//" value
-    && !lib.hasInfix "/./" value
-    && !lib.hasInfix "/../" value
-    && !(lib.hasSuffix "/." value)
-    && !(lib.hasSuffix "/.." value)
-    && builtins.match ".*[[:cntrl:]].*" value == null;
-
-  inNixStore = value:
-    value == "/nix/store" || lib.hasPrefix "/nix/store/" value;
-
-  commandPath = value:
-    lib.isString value
-    && value != ""
-    && builtins.match ".*[[:cntrl:]].*" value == null
-    && (
-      if lib.hasInfix "/" value
-      then
-        lib.hasPrefix "/" value
-        && !lib.hasInfix "//" value
-        && !lib.hasInfix "/./" value
-        && !lib.hasInfix "/../" value
-        && !(lib.hasSuffix "/." value)
-        && !(lib.hasSuffix "/.." value)
-      else builtins.match "[A-Za-z0-9._+-]+" value != null
-    );
-
-  accessType = lib.types.enum [
-    "read-only"
-    "approval-required"
-    "auto-accept-edits"
-    "auto"
-    "full-access"
-  ];
+  accessType = lib.types.enum oauthLib.t3AccessValues;
 
   bearerType = lib.types.submodule {
     options = {
@@ -93,9 +53,9 @@
         description = "SSH username, or null for the OpenSSH default.";
       };
       port = lib.mkOption {
-        type = lib.types.nullOr lib.types.port;
+        type = lib.types.nullOr (lib.types.ints.between 1 65535);
         default = null;
-        description = "SSH port, or null for the OpenSSH default.";
+        description = "SSH port (1-65535), or null for the OpenSSH default.";
       };
       credentialFile = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
@@ -184,37 +144,8 @@
 
   desktopUsed = lib.any (peer: peer.desktop != null) cfg.peers;
 
-  manifest = {
-    user = cfg.user;
-    inherit (cfg) baseDir t3 desktop;
-    peers =
-      map (peer: {
-        inherit (peer) environmentId access urls pairingCodeFile;
-        owner =
-          if peer.owner == null
-          then null
-          else {
-            inherit (peer.owner) host t3 baseDir;
-          };
-        desktop =
-          if peer.desktop == null
-          then null
-          else {
-            bearer =
-              if peer.desktop.bearer == null
-              then null
-              else {
-                inherit (peer.desktop.bearer) httpBaseUrl wsBaseUrl credentialFile;
-              };
-            ssh =
-              if peer.desktop.ssh == null
-              then null
-              else {
-                inherit (peer.desktop.ssh) alias hostname username port credentialFile;
-              };
-          };
-      })
-      cfg.peers;
+  manifest = oauthLib.mkT3EnrollmentManifest {
+    inherit (cfg) user baseDir t3 desktop peers;
   };
 in {
   options.services.nix-provenance.t3Enrollment = {
@@ -271,11 +202,32 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = builtins.hasAttr cfg.user (config.users.users or {});
-        message = "nix-provenance.t3Enrollment may only enroll an existing Unix user.";
+        assertion = oauthLib.isValidT3User cfg.user && builtins.hasAttr cfg.user (config.users.users or {});
+        message = "nix-provenance.t3Enrollment may only enroll an existing literal Unix user.";
       }
       {
-        assertion = absolutePath cfg.baseDir && !(inNixStore cfg.baseDir);
+        assertion =
+          lib.all (
+            peer:
+              (peer.environmentId == null || oauthLib.isValidT3EnvironmentId peer.environmentId)
+              && oauthLib.isValidT3Access peer.access
+              && (peer.owner == null || oauthLib.isValidT3OwnerHost peer.owner.host)
+              && (
+                peer.desktop
+                == null
+                || peer.desktop.ssh == null
+                || (
+                  oauthLib.isValidT3SshField peer.desktop.ssh.alias
+                  && oauthLib.isValidT3SshField peer.desktop.ssh.hostname
+                  && (peer.desktop.ssh.username == null || oauthLib.isValidT3SshField peer.desktop.ssh.username)
+                )
+              )
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment peer metadata (environmentId, access, owner.host, desktop.ssh fields) must satisfy provenance-t3-enroll field rules without Nix string context.";
+      }
+      {
+        assertion = runtimeDirPath cfg.baseDir;
         message = "nix-provenance.t3Enrollment.baseDir must be an explicit absolute runtime path outside the Nix store.";
       }
       {
@@ -284,7 +236,7 @@ in {
             peer:
               peer.owner
               == null
-              || (absolutePath peer.owner.t3 && absolutePath peer.owner.baseDir && !(inNixStore peer.owner.baseDir))
+              || (absolutePath peer.owner.t3 && runtimeDirPath peer.owner.baseDir)
           )
           cfg.peers;
         message = "nix-provenance.t3Enrollment owner t3/baseDir must be explicit absolute paths; baseDir must stay outside the Nix store.";
@@ -306,8 +258,36 @@ in {
         message = "nix-provenance.t3Enrollment.desktop is required when a peer declares desktop routes.";
       }
       {
-        assertion = lib.all (peer: peer.urls != []) cfg.peers;
-        message = "nix-provenance.t3Enrollment peers must declare at least one URL.";
+        assertion =
+          lib.all (
+            peer:
+              builtins.length peer.urls
+              >= 1
+              && builtins.length peer.urls <= 8
+              && lib.all credentialSafeOrigin peer.urls
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment peers must declare 1 to 8 credential-safe bare origin URLs (https://, or plain http:// only on loopback/Tailscale) without credentials or Nix string context.";
+      }
+      {
+        assertion = let
+          allValidUrls = lib.all (peer: lib.all credentialSafeOrigin peer.urls) cfg.peers;
+          allOrigins = lib.concatMap (peer: map canonicalOrigin peer.urls) cfg.peers;
+        in
+          !allValidUrls || builtins.length allOrigins == builtins.length (lib.unique allOrigins);
+        message = "nix-provenance.t3Enrollment canonical peer URLs must be unique within and across peers.";
+      }
+      {
+        assertion =
+          lib.all (
+            peer:
+              peer.desktop
+              == null
+              || peer.desktop.bearer == null
+              || matchingBearerUrls peer.urls peer.desktop.bearer.httpBaseUrl peer.desktop.bearer.wsBaseUrl
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment desktop bearer URLs must be canonical, credential-safe, matching http(s)/ws(s) origin URLs ending with '/', and belong to peer.urls.";
       }
       {
         assertion = lib.all (peer: peer.desktop == null || peer.desktop.bearer != null || peer.desktop.ssh != null) cfg.peers;

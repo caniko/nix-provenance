@@ -134,13 +134,144 @@
         })
     ];
   });
+  bracketBase = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.baseDir = lib.mkForce "/var/lib/T3 [work]";
+  });
+  bracketCredFile = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          pairingCodeFile = "/run/t3/T3 [work]/pairing-code";
+          desktop =
+            peer.desktop
+            // {
+              bearer = peer.desktop.bearer // {credentialFile = "/run/t3/T3 [work]/bearer-token";};
+              ssh = peer.desktop.ssh // {credentialFile = "/run/t3/T3 [work]/ssh-token";};
+            };
+        })
+    ];
+  });
+  badCredentialUrl = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          urls = ["https://user:secret@atlas.example.ts.net"];
+        })
+    ];
+  });
+  badContextualBearerUrl = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          desktop =
+            peer.desktop
+            // {
+              bearer =
+                peer.desktop.bearer
+                // {
+                  httpBaseUrl = builtins.substring 0 0 "${./t3-enrollment-eval.nix}" + "https://atlas.example.ts.net/";
+                };
+            };
+        })
+    ];
+  });
+  badContextualEnvId = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          environmentId = builtins.substring 0 0 "${./t3-enrollment-eval.nix}" + "env_atlas";
+        })
+    ];
+  });
+  badOwnerHost = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (ownerPeer
+        // {
+          owner = ownerPeer.owner // {host = "atlas office";};
+        })
+    ];
+  });
+  badMismatchedWsUrl = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          desktop =
+            peer.desktop
+            // {
+              bearer = peer.desktop.bearer // {wsBaseUrl = "wss://other.example.ts.net/";};
+            };
+        })
+    ];
+  });
+  badUndeclaredBearerOrigin = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          urls = ["https://one.example/"];
+          desktop =
+            peer.desktop
+            // {
+              bearer =
+                peer.desktop.bearer
+                // {
+                  httpBaseUrl = "https://two.example/";
+                  wsBaseUrl = "wss://two.example/";
+                };
+            };
+        })
+    ];
+  });
+  badPlainHttpOrigin = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          urls = ["http://one.example/"];
+          desktop =
+            peer.desktop
+            // {
+              bearer =
+                peer.desktop.bearer
+                // {
+                  httpBaseUrl = "http://one.example/";
+                  wsBaseUrl = "ws://one.example/";
+                };
+            };
+        })
+    ];
+  });
+  zeroPort = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          desktop =
+            peer.desktop
+            // {
+              ssh = peer.desktop.ssh // {port = 0;};
+            };
+        })
+    ];
+  });
 in
   assert valid enabled;
+  assert valid bracketBase;
+  assert builtins.toJSON bracketBase.services.nix-provenance.t3Enrollment.manifest != "";
+  assert valid bracketCredFile;
+  assert builtins.toJSON bracketCredFile.services.nix-provenance.t3Enrollment.manifest != "";
   assert !(valid bad);
   assert !(valid badUsername);
   assert valid ownerEnabled;
-  assert !(valid badBase) && !(valid badOwnerT3) && !(valid badOwnerBase);
+  assert !(valid badBase) && !(valid badOwnerT3) && !(valid badOwnerBase) && !(valid badOwnerHost);
   assert !(valid badTrailingBase) && !(valid badTrailingOwner);
+  assert !(valid badCredentialUrl) && !(valid badContextualBearerUrl) && !(valid badContextualEnvId) && !(valid badMismatchedWsUrl);
+  assert !(valid badUndeclaredBearerOrigin) && !(valid badPlainHttpOrigin);
+  assert !(builtins.tryEval (builtins.deepSeq zeroPort.services.nix-provenance.t3Enrollment.peers true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badOwnerHost.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badMismatchedWsUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badUndeclaredBearerOrigin.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badPlainHttpOrigin.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badCredentialUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badContextualBearerUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badContextualEnvId.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert builtins.elem enabled.services.nix-provenance.t3Enrollment.package enabled.environment.systemPackages;
   assert enabled.services.nix-provenance.t3Enrollment.manifest.user == "alice";
   assert enabled.services.nix-provenance.t3Enrollment.manifest.baseDir == "/var/lib/t3-enroll";

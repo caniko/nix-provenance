@@ -13,8 +13,67 @@
   defaultCliPackage = pkgs.stalwart-cli;
   defaultProvisionPackage = lib.attrByPath ["packages" system "stalwart016-provision"] pkgs.stalwart016-provision self;
 
-  credentialPath = name: "/run/credentials/stalwart.service/${name}";
+  credentialPath = self.lib.stalwart.credentialPath;
+  creds = self.lib.credentials;
+  swlib = self.lib.stalwart;
+  isNonEmptyText = swlib.isNonEmptyText;
+  normalizeRegistryObject = obj:
+    if !lib.isString obj
+    then ""
+    else let
+      trimmed = swlib.trimRustWhitespace obj;
+      tail = lib.last (lib.splitString ":" trimmed);
+    in
+      lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace tail));
+  isOidcProviderOp = op:
+    builtins.isAttrs op && normalizeRegistryObject (op.object or null) == "oidcprovider";
+  isSafeProviderFieldValue = key: val:
+    if key == "encryptionKey" || key == "signatureKey"
+    then swlib.isValidProviderSecretKey val
+    else if key == "anonymousClientRegistration" || key == "requireClientRegistration"
+    then builtins.isBool val
+    else if
+      builtins.elem key [
+        "authCodeMaxAttempts"
+        "authCodeExpiry"
+        "refreshTokenExpiry"
+        "refreshTokenRenewal"
+        "accessTokenExpiry"
+        "userCodeExpiry"
+        "idTokenExpiry"
+      ]
+    then builtins.isInt val
+    else if key == "signatureAlgorithm"
+    then swlib.isNonEmptyText val
+    else false;
+  isSafeProviderPayload = payload:
+    builtins.isAttrs payload
+    && lib.all (key: isSafeProviderFieldValue key payload.${key}) (builtins.attrNames payload);
+  isSafeRegistryProviderOp = op:
+    if !(builtins.isAttrs op && !(op ? outPath) && !(op ? __toString))
+    then false
+    else if (op ? object) && !(lib.isString op.object)
+    then false
+    else if !isOidcProviderOp op
+    then true
+    else
+      !(builtins.hasContext op.object)
+      && (
+        builtins.attrNames op
+        == ["@type" "object" "value"]
+        || (
+          builtins.attrNames op
+          == ["@type" "id" "object" "value"]
+          && op.id == "singleton"
+          && !(builtins.hasContext op.id)
+        )
+      )
+      && op."@type" == "update"
+      && !(builtins.hasContext op."@type")
+      && isSafeProviderPayload op.value;
   postgres = cfg.datastore.postgresql;
+  oidcDir = cfg.oidc.directory;
+  oidcProv = cfg.oidc.provider;
 
   octet = "(0|[1-9][0-9]?|1[0-9][0-9]|2[0-4][0-9]|25[0-5])";
   proxyNetworkType = types.addCheck (types.strMatching "[0-9a-fA-F.:/]+") (value: let
@@ -115,6 +174,40 @@
     value = listenerCreateValue;
   };
 
+  oidcDirectoryOps = lib.optionals oidcDir.enable ([
+      {
+        "@type" = "upsert";
+        object = "Directory";
+        matchOn = ["description"];
+        value.${oidcDir.id} = swlib.oidcDirectory {
+          inherit
+            (oidcDir)
+            description
+            issuerUrl
+            requireAudience
+            requireScopes
+            claimUsername
+            claimName
+            claimGroups
+            ;
+        };
+      }
+    ]
+    ++ lib.optional oidcDir.setAuthenticationDirectory {
+      "@type" = "update";
+      object = "Authentication";
+      value.directoryId = "#${oidcDir.id}";
+    });
+
+  oidcProviderOps = lib.optional oidcProv.enable {
+    "@type" = "update";
+    object = "OidcProvider";
+    value = swlib.oidcProvider {
+      inherit (oidcProv) anonymousClientRegistration requireClientRegistration;
+      encryptionKey = swlib.mkCredentialSecret oidcProv.encryptionKeyCredential;
+    };
+  };
+
   oauthClientOps = lib.optional (cfg.oidc.clients != {}) {
     "@type" = "upsert";
     object = "OAuthClient";
@@ -129,10 +222,13 @@
       cfg.oidc.clients;
   };
 
-  generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oauthClientOps;
+  generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oidcDirectoryOps ++ oidcProviderOps ++ oauthClientOps;
   generatedPlanFile =
-    pkgs.writeText "stalwart016-apply.ndjson"
-    (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
+    if !(lib.all isSafeRegistryProviderOp cfg.provision.registryConfig)
+    then throw "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use exact non-inline encryptionKey/signatureKey references (File or EnvironmentVariable) and must not partially patch secret keys."
+    else
+      pkgs.writeText "stalwart016-apply.ndjson"
+      (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
   migrationApplyFiles = cfg.provision.migrationApplyFiles ++ cfg.provision.applyFiles;
 
   # Runtime (non-store) apply inputs — e.g. a live migrate_v016.py export — must be
@@ -148,9 +244,95 @@
     lib.unique
   ];
 
+  asList = value:
+    if value == null
+    then []
+    else if builtins.isList value
+    then value
+    else [value];
+
+  # Strict allowlist: every credential directive on stalwart.service must use a
+  # literal `creds.isSafeName` ID (rejecting empty resets, whitespace padding,
+  # `%` specifiers, quotes, globs, and control characters outright).
+  # `lib.splitString` propagates string context from the right-hand path of
+  # unrelated `types.path` fixtures (e.g. `recovery_admin_password`) onto the
+  # left-hand ID slice, so discard context only when inspecting already-joined
+  # `id:path` directives; the OIDC credential ID, file path, and matched entry
+  # are still checked for zero string context directly.
+  credentialIdOf = entry: builtins.unsafeDiscardStringContext (builtins.head (lib.splitString ":" entry));
+  isLiteralKeyValueCredential = entry:
+    lib.isString entry
+    && entry == lib.strings.trim entry
+    && !(lib.hasSuffix "\\" entry)
+    && builtins.match ".*[[:cntrl:]].*" entry == null
+    && lib.hasInfix ":" entry
+    && creds.isSafeName (credentialIdOf entry);
+  isLiteralImportCredential = entry:
+    lib.isString entry
+    && entry == lib.strings.trim entry
+    && !(lib.hasSuffix "\\" entry)
+    && builtins.match ".*[[:cntrl:]].*" entry == null
+    && creds.isSafeName entry;
+
+  stalwartServiceCfg = config.systemd.services.stalwart.serviceConfig;
+  effectiveLoadCredentials = asList (stalwartServiceCfg.LoadCredential or []);
+  effectiveLoadEncrypted = asList (stalwartServiceCfg.LoadCredentialEncrypted or []);
+  effectiveSetCredentials =
+    asList (stalwartServiceCfg.SetCredential or [])
+    ++ asList (stalwartServiceCfg.SetCredentialEncrypted or []);
+  effectiveImportCredentials = asList (stalwartServiceCfg.ImportCredential or []);
+  allKeyValueCredentialsLiteral = lib.all isLiteralKeyValueCredential (
+    effectiveLoadCredentials ++ effectiveLoadEncrypted ++ effectiveSetCredentials
+  );
+  allImportCredentialsLiteral = lib.all isLiteralImportCredential effectiveImportCredentials;
+  collidingCredentialEntries = builtins.filter (entry: isLiteralKeyValueCredential entry && credentialIdOf entry == oidcProv.encryptionKeyCredential) (
+    effectiveLoadEncrypted ++ effectiveSetCredentials
+  );
+  oidcEncryptionKeyEntries =
+    builtins.filter (entry: isLiteralKeyValueCredential entry && credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
+  expectedOidcEncryptionKeyEntry =
+    if oidcProv.encryptionKeyFile == null
+    then null
+    else "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
+
+  oidcEncryptionKeyCheck = pkgs.writeScript "stalwart016-check-oidc-encryption-key" ''
+    #!${pkgs.python3Minimal}/bin/python3
+    import os
+    import sys
+
+    cred_dir = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    cred_name = ${builtins.toJSON oidcProv.encryptionKeyCredential}
+    if not cred_dir:
+        sys.stderr.write("stalwart016: CREDENTIALS_DIRECTORY is not set\n")
+        sys.exit(1)
+    path = os.path.join(cred_dir, cred_name)
+    # Exact Unicode White_Space set matching Rust str::trim_end() used by
+    # Stalwart's SecretKeyFile::secret().
+    rust_ws = (
+        "\t\n\x0b\x0c\r \x85\xa0\u1680"
+        "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+        "\u2028\u2029\u202f\u205f\u3000"
+    )
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        sys.stderr.write(f"stalwart016: failed to read OIDC encryption key credential '{cred_name}': {exc}\n")
+        sys.exit(1)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        sys.stderr.write(f"stalwart016: OIDC encryption key credential '{cred_name}' is not valid UTF-8\n")
+        sys.exit(1)
+    if text.rstrip(rust_ws) == "":
+        sys.stderr.write(f"stalwart016: OIDC encryption key credential '{cred_name}' is empty or whitespace-only\n")
+        sys.exit(1)
+  '';
+
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
     ++ lib.optional cfg.provision.enable "${cfg.recoveryAdmin.passwordCredential}:${cfg.recoveryAdmin.passwordFile}"
+    ++ lib.optional (oidcProv.encryptionKeyFile != null) "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}"
     ++ lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentials;
 in {
   options.services.stalwart016 = {
@@ -189,33 +371,137 @@ in {
       description = "Public HTTPS URL used by OAuth clients and discovery consumers.";
     };
 
-    oidc.clients = mkOption {
-      type = types.attrsOf (types.submodule ({name, ...}: {
-        options = {
-          clientId = mkOption {
-            type = types.str;
-            default = name;
-            description = "Stable OAuth client_id presented to the authorization server.";
+    oidc = {
+      clients = mkOption {
+        type = types.attrsOf (types.submodule ({name, ...}: {
+          options = {
+            clientId = mkOption {
+              type = types.str;
+              default = name;
+              description = "Stable OAuth client_id presented to the authorization server.";
+            };
+            description = mkOption {
+              type = types.str;
+              default = name;
+              description = "Administrative description shown for the OAuth client.";
+            };
+            redirectUris = mkOption {
+              type = types.listOf types.str;
+              default = [];
+              description = "Exact redirect URIs accepted for this public client.";
+            };
+            contacts = mkOption {
+              type = types.listOf types.str;
+              default = [];
+              description = "Administrative contact email addresses for the client.";
+            };
           };
-          description = mkOption {
-            type = types.str;
-            default = name;
-            description = "Administrative description shown for the OAuth client.";
-          };
-          redirectUris = mkOption {
-            type = types.listOf types.str;
-            default = [];
-            description = "Exact redirect URIs accepted for this public client.";
-          };
-          contacts = mkOption {
-            type = types.listOf types.str;
-            default = [];
-            description = "Administrative contact email addresses for the client.";
-          };
+        }));
+        default = {};
+        description = "Declarative Stalwart OAuth clients, reconciled by the recovery apply plan.";
+      };
+
+      directory = {
+        enable = mkEnableOption "Stalwart 0.16 OIDC authentication directory";
+
+        id = mkOption {
+          type = types.str;
+          default = "oidc";
+          example = "kanidm-oidc";
+          description = "Registry Directory key, also referenced as `#<id>` when setAuthenticationDirectory is enabled.";
         };
-      }));
-      default = {};
-      description = "Declarative Stalwart OAuth clients, reconciled by the recovery apply plan.";
+
+        description = mkOption {
+          type = types.str;
+          default = "OIDC directory";
+          example = "Kanidm Stalwart WebUI";
+          description = "Registry Directory description used as the upsert matchOn key.";
+        };
+
+        issuerUrl = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "https://auth.example.com/oauth2/openid/stalwart-webui";
+          description = "Upstream OIDC issuer URL.";
+        };
+
+        requireAudience = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          example = "stalwart-webui";
+          description = "Expected OIDC audience claim; required when oidc.directory.enable is true so Stalwart does not silently retain its built-in default audience.";
+        };
+
+        requireScopes = mkOption {
+          type = types.listOf types.str;
+          default = ["openid" "email"];
+          description = "OIDC scopes required by Stalwart (serialized as a 0.16 SET object).";
+        };
+
+        claimUsername = mkOption {
+          type = types.str;
+          default = "email";
+          description = "OIDC claim mapped to the Stalwart username.";
+        };
+
+        claimName = mkOption {
+          type = types.nullOr types.str;
+          default = "name";
+          description = "OIDC claim mapped to the display name.";
+        };
+
+        claimGroups = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = "OIDC claim mapped to groups; null leaves group claims ignored.";
+        };
+
+        setAuthenticationDirectory = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Update Authentication.directoryId to `#<id>` after upserting the OIDC directory.";
+        };
+      };
+
+      provider = {
+        enable = mkEnableOption "Stalwart 0.16 OidcProvider registry settings";
+
+        anonymousClientRegistration = mkOption {
+          type = types.bool;
+          default = false;
+          description = "Whether unauthenticated dynamic OAuth client registration is permitted.";
+        };
+
+        requireClientRegistration = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Whether OAuth clients must be explicitly registered.";
+        };
+
+        encryptionKeyFile = mkOption {
+          type = types.nullOr types.str;
+          default = null;
+          description = ''
+            Literal absolute runtime path to the internal OAuth encryption key
+            (never a Nix store path), loaded via systemd LoadCredential and
+            validated before recovery and normal startup whenever non-null.
+            Required when oidc.provider.enable is true; stays bound even if
+            oidc.provider.enable is later set to false so Stalwart's persisted
+            OidcProvider.encryptionKey registry reference does not dangle. To
+            remove the binding, first replace or clear the persisted
+            OidcProvider.encryptionKey in Stalwart's registry (via
+            services.stalwart016.provision.registryConfig or stalwart-cli) so
+            it no longer references /run/credentials/stalwart.service/<credential>,
+            then set encryptionKeyFile = null.
+          '';
+        };
+
+        encryptionKeyCredential = mkOption {
+          type = types.str;
+          default = "internal_oauth_key";
+          description = "LoadCredential name used for OidcProvider.encryptionKey.";
+        };
+      };
     };
 
     credentials = mkOption {
@@ -577,6 +863,63 @@ in {
         assertion = postgres.passwordFile != null || !postgres.createLocally;
         message = "services.stalwart016.datastore.postgresql.createLocally requires passwordFile so the local role can use scram-sha-256 TCP auth.";
       }
+      {
+        assertion = !(oidcDir.enable || oidcProv.enable) || cfg.provision.enable;
+        message = "services.stalwart016.oidc.directory and oidc.provider require services.stalwart016.provision.enable = true.";
+      }
+      {
+        assertion = !oidcDir.enable || (oidcDir.issuerUrl != null && isNonEmptyText oidcDir.issuerUrl);
+        message = "services.stalwart016.oidc.directory.enable requires a non-empty issuerUrl.";
+      }
+      {
+        assertion = !oidcDir.enable || (oidcDir.requireAudience != null && isNonEmptyText oidcDir.requireAudience);
+        message = "services.stalwart016.oidc.directory.enable requires a non-empty requireAudience.";
+      }
+      {
+        assertion = !oidcDir.enable || (creds.isSafeName oidcDir.id && isNonEmptyText oidcDir.description);
+        message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
+      }
+      {
+        assertion =
+          !oidcDir.enable
+          || (isNonEmptyText oidcDir.claimUsername
+            && (oidcDir.claimName == null || isNonEmptyText oidcDir.claimName)
+            && (oidcDir.claimGroups == null || isNonEmptyText oidcDir.claimGroups)
+            && lib.all isNonEmptyText oidcDir.requireScopes);
+        message = "services.stalwart016.oidc.directory requires non-empty claimUsername, non-empty requireScopes entries, and null or non-empty claimName/claimGroups.";
+      }
+      {
+        assertion = !oidcProv.enable || oidcProv.encryptionKeyFile != null;
+        message = "services.stalwart016.oidc.provider.enable requires services.stalwart016.oidc.provider.encryptionKeyFile.";
+      }
+      {
+        assertion = oidcProv.encryptionKeyFile == null || creds.isLiteralRuntimePath oidcProv.encryptionKeyFile;
+        message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
+      }
+      {
+        assertion =
+          oidcProv.encryptionKeyFile
+          == null
+          || (creds.isSafeName oidcProv.encryptionKeyCredential
+            && allKeyValueCredentialsLiteral
+            && allImportCredentialsLiteral
+            && oidcEncryptionKeyEntries == [expectedOidcEncryptionKeyEntry]
+            && !(lib.any builtins.hasContext oidcEncryptionKeyEntries)
+            && collidingCredentialEntries == []
+            && !(builtins.elem oidcProv.encryptionKeyCredential effectiveImportCredentials));
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";
+      }
+      {
+        assertion =
+          oidcProv.encryptionKeyFile
+          == null
+          || (config.systemd.services.stalwart.name or "stalwart.service") == "stalwart.service";
+        message = "services.stalwart016.oidc.provider: systemd.services.stalwart.name must remain \"stalwart.service\" while encryptionKeyFile is bound so /run/credentials/stalwart.service/<credential> matches the unit.";
+      }
+      {
+        assertion = lib.all isSafeRegistryProviderOp cfg.provision.registryConfig;
+        message = "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use exact non-inline encryptionKey/signatureKey references (File or EnvironmentVariable) and must not partially patch secret keys.";
+      }
     ];
 
     environment.etc."stalwart016/config.json".source = bootstrapConfig;
@@ -637,7 +980,8 @@ in {
         WorkingDirectory = "/var/lib/stalwart016";
         LoadCredential = loadCredentials;
         ExecStartPre =
-          lib.optional cfg.provision.enable
+          lib.optional (oidcProv.encryptionKeyFile != null) "${oidcEncryptionKeyCheck}"
+          ++ lib.optional cfg.provision.enable
           (let
             pwFlag = "--recovery-password-file %d/${cfg.recoveryAdmin.passwordCredential}";
             healthCheckFlag =

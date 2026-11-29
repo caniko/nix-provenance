@@ -10,13 +10,31 @@
   rauthy = import ./rauthy.nix {inherit lib;};
   vikunja = import ./vikunja.nix {inherit lib self;};
   forgejo = import ./forgejo.nix {inherit lib;};
-  stalwart = import ./stalwart.nix {inherit lib;};
+  stalwart = import ./stalwart.nix {inherit lib credentials;};
   adapter = import ./adapter.nix {inherit lib;};
   passwords = import ./passwords.nix {inherit lib;};
   caddy = import ./caddy.nix {inherit lib;};
   ntfy = import ./ntfy.nix {inherit lib;};
+  credentials = import ./credentials.nix {inherit lib;};
+  externalApp = import ./external-app.nix {inherit lib adapter credentials;};
+  oauth = import ./oauth.nix {inherit lib credentials;};
+  mkTokenContract = import ./token-contract.nix {inherit lib credentials;};
 in {
-  inherit immich rauthy vikunja forgejo stalwart adapter passwords caddy ntfy;
+  inherit
+    immich
+    rauthy
+    vikunja
+    forgejo
+    stalwart
+    adapter
+    passwords
+    caddy
+    ntfy
+    credentials
+    externalApp
+    oauth
+    mkTokenContract
+    ;
 
   # Back-compat alias retained ONLY during the canix migration: the live consumer
   # historically called `lib.usersFromKanidmPersons` on the rauthy-provision

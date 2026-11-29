@@ -136,7 +136,7 @@
     specialArgs = {inherit pkgs;};
   };
 
-  immichPatch = ../crates/immich-provision/patches/immich/0001-add-trusted-local-provision-token.patch;
+  immichPatch = self.lib.immich.provisionTokenPatchFor pkgs.immich.version;
 in
   lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
     inherit (packages) proton-vpn-auth;
@@ -632,13 +632,43 @@ in
           }
         ];
       };
+      contextualEnrollment = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.enrollmentFile =
+              lib.mkForce (builtins.substring 0 0 "${./checks.nix}" + "/run/agenix/oauth-alice-openai");
+          }
+        ];
+      };
+      traversalEnrollment = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.enrollmentFile =
+              lib.mkForce "/run/../nix/store/oauth-alice-openai";
+          }
+        ];
+      };
+      privateKeyRecipient = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.recoveryRecipients =
+              lib.mkForce ["AGE-SECRET-KEY-1TEST-MARKER"];
+          }
+        ];
+      };
     in
       assert svc.serviceConfig.User == "alice";
       assert oauthEval.config.systemd.services.provenance-oauth-root-google.serviceConfig.User == "root";
       assert oauthEval.config.systemd.services.provenance-oauth-root-backup.serviceConfig.User == "root";
       assert oauthEval.config.services.provenance.oauth.users.root.providers.google.profile == "drive-file";
-      assert lib.all (entry: entry.assertion || !(lib.hasPrefix "provenance OAuth:" entry.message)) oauthEval.config.assertions;
+      assert lib.all (entry: entry.assertion || !(lib.hasPrefix "provenance OAuth" entry.message)) oauthEval.config.assertions;
       assert lib.any (entry: !entry.assertion && lib.hasSuffix "providers and enrollments must not share IDs." entry.message) collision.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) contextualEnrollment.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) traversalEnrollment.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth recoveryRecipients" entry.message) privateKeyRecipient.config.assertions;
+      assert !(builtins.tryEval (builtins.deepSeq privateKeyRecipient.config.services.provenance.oauth.manifests.alice.openai.drvPath true)).success;
+      assert !(builtins.tryEval (builtins.deepSeq contextualEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
+      assert !(builtins.tryEval (builtins.deepSeq traversalEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
       assert oauthEval.config.systemd.services.provenance-oauth-alice-google.serviceConfig.LoadCredential == ["enrollment:/run/agenix/oauth-alice-google"];
       assert !(bindings ? root);
       assert bindings.alice.nix-provenance.oauth.accounts.google.configFile == oauthEval.config.services.provenance.oauth.manifests.alice.google;
@@ -684,10 +714,7 @@ in
           ! grep -Fq 'super-secret-token' ${result.manifestFile}
           touch $out
         '';
-    roborev-credentials-module-eval = let
-      result = import ./modules/test/roborev-credentials-eval.nix {inherit pkgs;};
-    in
-      assert result.pass; pkgs.writeText "roborev-credentials-module-eval.json" result.manifest;
+    lib-helpers-eval = import ./modules/test/lib-helpers-eval.nix {inherit pkgs self;};
     claude-code-home-module-eval = assert (import ./modules/test/claude-code-home-eval.nix {inherit pkgs;}).pass;
       pkgs.writeText "claude-code-home-module-eval" "ok";
     t3code-credentials-module-eval = let
@@ -952,12 +979,70 @@ in
       '';
 
     vikunja-module-eval = let
-      serviceConfig = builtins.toJSON vikunjaEval.config.systemd.services.vikunja-oidc-env.serviceConfig;
+      oidcSvc = vikunjaEval.config.systemd.services.vikunja-oidc-env;
+      vikunjaSvc = vikunjaEval.config.systemd.services.vikunja;
+      configYaml = vikunjaEval.config.environment.etc."vikunja/config.yaml".source;
+      failed = c: lib.filter (m: lib.hasPrefix "services.vikunja.mailer" m) (map (a: a.message) (lib.filter (a: !a.assertion) c.assertions));
+      ext = m: vikunjaEval.extendModules {modules = [m];};
+      storePassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce "/nix/store/x-smtp-pw";};
+      missingPassword = ext {services.vikunja.mailer.passwordFile = lib.mkForce null;};
+      badUsername = ext {services.vikunja.mailer.username = lib.mkForce "bad\nuser";};
     in
-      runCommand "vikunja-module-eval" {} ''
-        test -n ${lib.escapeShellArg serviceConfig}
-        touch $out
-      '';
+      assert failed vikunjaEval.config == [];
+      assert failed storePassword.config != [];
+      assert failed missingPassword.config != [];
+      assert failed badUsername.config != [];
+      assert !(vikunjaEval.config.systemd.services ? vikunja-mailer-env);
+      assert !(builtins.elem "/run/vikunja-mailer/env" vikunjaSvc.serviceConfig.EnvironmentFile);
+      assert vikunjaSvc.environment.VIKUNJA_MAILER_PASSWORD_FILE == "%d/mailer-password";
+      assert vikunjaSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
+      assert missingPassword.config.systemd.services.vikunja.serviceConfig.LoadCredential == [];
+      assert builtins.length vikunjaSvc.serviceConfig.ExecStartPre == 1;
+        runCommand "vikunja-module-eval" {} ''
+          test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
+          grep -Fq 'username: noreply@example.com' ${configYaml}
+          if grep -Fq 'CREDENTIALS_DIRECTORY' ${configYaml}; then
+            echo "vikunja: service-only CREDENTIALS_DIRECTORY leaked into shared config.yaml" >&2
+            exit 1
+          fi
+          if grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}; then
+            echo "vikunja: raw runtime password path leaked into config.yaml" >&2
+            exit 1
+          fi
+          pre=${builtins.head vikunjaSvc.serviceConfig.ExecStartPre}
+          mkdir -p "$TMPDIR/creds"
+          printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
+          CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          printf 'smtp-secret-value' > "$TMPDIR/creds/mailer-password"
+          CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          printf 'smtp-secret-value\r\n' > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre" 2>"$TMPDIR/crlf.err"; then
+            echo "vikunja: CRLF mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -Fq 'LF-only' "$TMPDIR/crlf.err"
+          printf 'smtp-secret-value\r' > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: CR mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          printf '\n' > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: newline-only mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          : > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: empty mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          rm -f "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: missing mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          touch $out
+        '';
 
     ntfy-module-eval = let
       cfg = ntfyEval.config;
@@ -975,31 +1060,38 @@ in
       ntfyOpenEval = ext {services.ntfy-sh.settings.auth-default-access = lib.mkForce "read-write";};
       ntfyNullEval = builtins.tryEval (builtins.deepSeq (ext (pwPath null)).config.services.ntfy-sh.provision.users.can.passwordFile null);
       ntfyPathEval = builtins.tryEval (builtins.deepSeq (ext (pwPath ./ntfy-eval-secret)).config.services.ntfy-sh.provision.users.can.passwordFile null);
+      ntfyAgeGenEval = ext ({lib, ...}: {
+        options.age.generators = lib.mkOption {
+          type = lib.types.attrsOf lib.types.anything;
+          default = {};
+        };
+      });
       svc = cfg.systemd.services.ntfy-sh-credentials;
       json = builtins.toJSON;
       inherit (svc) script;
     in
-      runCommand "ntfy-module-eval" {} ''
-        # generated env file comes last so its credentials win
-        test ${lib.escapeShellArg (json cfg.systemd.services.ntfy-sh.serviceConfig.EnvironmentFile)} = '["/run/agenix/ntfy-extra","/run/ntfy-sh-provision/env"]'
-        test ${lib.escapeShellArg cfg.services.ntfy-sh.settings.auth-default-access} = deny-all
-        test ${lib.escapeShellArg (json (failed cfg))} = '[]'
-        # store-backed or relative secret files and open anonymous access are rejected
-        test ${lib.escapeShellArg (json (failed ntfyStoreEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyNameEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyEmptyAuthEval.config))} != '[]'
-        test ${lib.escapeShellArg (json (failed ntfyOpenEval.config))} != '[]'
-        # null and Nix path values fail the option type
-        test ${lib.escapeShellArg (json ntfyNullEval.success)} = false
-        test ${lib.escapeShellArg (json ntfyPathEval.success)} = false
-        printf '%s\n' ${lib.escapeShellArg (json cfg.services.ntfy-sh.settings.auth-access)} | grep -q 'syndb-publisher:syndb-alerts:wo'
-        printf '%s\n' ${lib.escapeShellArg (json svc.serviceConfig.LoadCredential)} | grep -q '/run/agenix/ntfy-can'
-        printf '%s\n' ${lib.escapeShellArg (json svc.before)} | grep -q 'ntfy-sh.service'
-        # plaintext never in the store: the script only references runtime credential paths
-        grep -q '/run/credentials/ntfy-sh-credentials.service/' ${pkgs.writeText "ntfy-script" script}
-        ! grep -q '/run/agenix' ${pkgs.writeText "ntfy-script" script}
-        touch $out
-      '';
+      assert ntfyAgeGenEval.config.age.generators ? ntfy-token;
+        runCommand "ntfy-module-eval" {} ''
+          # generated env file comes last so its credentials win
+          test ${lib.escapeShellArg (json cfg.systemd.services.ntfy-sh.serviceConfig.EnvironmentFile)} = '["/run/agenix/ntfy-extra","/run/ntfy-sh-provision/env"]'
+          test ${lib.escapeShellArg cfg.services.ntfy-sh.settings.auth-default-access} = deny-all
+          test ${lib.escapeShellArg (json (failed cfg))} = '[]'
+          # store-backed or relative secret files and open anonymous access are rejected
+          test ${lib.escapeShellArg (json (failed ntfyStoreEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyNameEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyEmptyAuthEval.config))} != '[]'
+          test ${lib.escapeShellArg (json (failed ntfyOpenEval.config))} != '[]'
+          # null and Nix path values fail the option type
+          test ${lib.escapeShellArg (json ntfyNullEval.success)} = false
+          test ${lib.escapeShellArg (json ntfyPathEval.success)} = false
+          printf '%s\n' ${lib.escapeShellArg (json cfg.services.ntfy-sh.settings.auth-access)} | grep -q 'syndb-publisher:syndb-alerts:wo'
+          printf '%s\n' ${lib.escapeShellArg (json svc.serviceConfig.LoadCredential)} | grep -q '/run/agenix/ntfy-can'
+          printf '%s\n' ${lib.escapeShellArg (json svc.before)} | grep -q 'ntfy-sh.service'
+          # plaintext never in the store: the script only references runtime credential paths
+          grep -q '/run/credentials/ntfy-sh-credentials.service/' ${pkgs.writeText "ntfy-script" script}
+          ! grep -q '/run/agenix' ${pkgs.writeText "ntfy-script" script}
+          touch $out
+        '';
 
     ntfy-env-builder = let
       hostile = "a$(touch /build/x)`touch /build/x`'\"";
@@ -1205,6 +1297,7 @@ in
 
     stalwart016-proxy-eval = import ./modules/test/stalwart016-proxy-eval.nix {inherit pkgs self;};
     stalwart016-peer-eval = import ./modules/test/stalwart016-peer-eval.nix {inherit pkgs self;};
+    stalwart016-oidc-eval = import ./modules/test/stalwart016-oidc-eval.nix {inherit pkgs nixpkgs self;};
 
     # Only email-provisioned users reach the CLI state, in the snake_case
     # subset identity-cli reads.
@@ -1587,6 +1680,31 @@ in
         adapter = self.lib.adapter;
       };
       assert adapterEval.config.services.kanidm.provision.groups.internal-tool-users.members == ["dejana"];
+      assert let
+        lazyGateEval = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = {inherit self;};
+          modules = [
+            self.nixosModules.rauthy
+            self.nixosModules.externalApp
+            ({config, ...}: {
+              system.stateVersion = "25.11";
+              services.provenance.externalApps.rauthy-gated = {
+                enable = config.services.rauthy.provision.enable;
+                backend = "rauthy";
+                redirectUris = ["https://app.example.test/cb"];
+              };
+              services.provenance.externalApps.kanidm-gated = {
+                enable = config.services.kanidm.provision.enable;
+                backend = "kanidm";
+                redirectUris = ["https://app.example.test/cb"];
+              };
+            })
+          ];
+        };
+      in
+        !lazyGateEval.config.services.rauthy.provision.enable
+        && !lazyGateEval.config.services.kanidm.provision.enable;
         runCommand "adapter-module-eval" {} ''
           users=${lib.escapeShellArg rauthyUsers}
           rendered_state=$(cat ${lib.escapeShellArg renderedStateFile})
@@ -1623,13 +1741,50 @@ in
           touch $out
         '';
 
-    # The Immich patch must still apply cleanly against pkgs.immich.src.
-    immich-patch-applies = runCommand "immich-patch-applies" {nativeBuildInputs = [pkgs.patch];} ''
-      cp -R ${pkgs.immich.src} source
-      chmod -R u+w source
-      patch -d source -p1 --dry-run < ${immichPatch}
-      touch $out
-    '';
+    # Both Immich provision-token patches must apply cleanly with zero fuzz:
+    # legacy (< 3.3.0) against pkgs.immich.src and ESM (>= 3.3.0) against
+    # pinned upstream Immich v3.3.0 files.
+    immich-patch-applies = let
+      immich33Rev = "e3b165609135365302e40a43d94967fdbb2e6888";
+      immich33Files = {
+        "server/src/commands/index.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/commands/index.ts";
+          hash = "sha256-IM4IzLoBwcPv1wcW/L4rWpfZOqM47cE+Jgz4KhTTDac=";
+        };
+        "server/src/dtos/user.dto.spec.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/dtos/user.dto.spec.ts";
+          hash = "sha256-T8l2m1aPzpN5IXgGA3HvzVHlBBfhk9vicwV6FueYRug=";
+        };
+        "server/src/dtos/user.dto.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/dtos/user.dto.ts";
+          hash = "sha256-de+IHeY/j/rZsiAmHqA24QFq1mqRwauLPacGN+hGPe8=";
+        };
+        "server/src/services/cli.service.spec.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/services/cli.service.spec.ts";
+          hash = "sha256-5rFZ7sIOhzd6eXxggyH9xdDjMhSc/FIs8hZtE26Vmb4=";
+        };
+        "server/src/services/cli.service.ts" = pkgs.fetchurl {
+          url = "https://raw.githubusercontent.com/immich-app/immich/${immich33Rev}/server/src/services/cli.service.ts";
+          hash = "sha256-WYGDKyA+mftHecylTAhrZ/IRh8evStl2LInwS8EdBFE=";
+        };
+      };
+      immich33Patch = self.lib.immich.provisionTokenPatchFor "3.3.0";
+    in
+      runCommand "immich-patch-applies" {nativeBuildInputs = [pkgs.patch];} ''
+        cp -R ${pkgs.immich.src} source
+        chmod -R u+w source
+        patch --fuzz=0 --batch -d source -p1 --dry-run < ${immichPatch}
+
+        mkdir -p source-3.3
+        ${lib.concatStringsSep "\n" (lib.mapAttrsToList (rel: file: ''
+            mkdir -p "source-3.3/$(dirname ${lib.escapeShellArg rel})"
+            cp ${file} "source-3.3/${rel}"
+            chmod u+w "source-3.3/${rel}"
+          '')
+          immich33Files)}
+        patch --fuzz=0 --batch -d source-3.3 -p1 --dry-run < ${immich33Patch}
+        touch $out
+      '';
 
     # Structural guard: reqwest TLS features stay per-crate (never unioned), and
     # reqwest is never hoisted into [workspace.dependencies]. This is the cheap,

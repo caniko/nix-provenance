@@ -46,8 +46,8 @@ mixed-license boundary that keeps the shared core permissive.
 ## Flake outputs
 
 - `packages.<system>.{identity-cli,immich-provision,rauthy-provision,vikunja-provision,forgejo-provision,github-provision,stalwart016-provision,provenance-t3-enroll,docs,site}`
-- `nixosModules.{immich,rauthy,vikunja,vikunjaProvision,forgejo,stalwart,stalwart016,kanidmCredentials,externalApp,roborevCredentials,t3codeCredentials,t3Enrollment}`
-- `lib.{immich,rauthy,vikunja,forgejo,stalwart,adapter,passwords}`
+- `nixosModules.{immich,rauthyServer,rauthy,vikunja,vikunjaProvision,ntfy,forgejo,stalwart,stalwart016,kanidmCredentials,externalApp,identityCli,tuwunel,t3codeCredentials,t3Enrollment,oauth,windmillProvision,n8nProvision}`
+- `lib.{immich,rauthy,vikunja,forgejo,stalwart,adapter,passwords,caddy,ntfy,credentials,externalApp,oauth,mkTokenContract}`
 
 ## Key guides
 

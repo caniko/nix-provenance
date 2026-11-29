@@ -7,7 +7,8 @@
 }: let
   inherit (lib) mkOption types;
   cfg = config.services.provenance.oauth;
-  enrollmentIdPattern = import ../lib/oauth-enrollment-id-pattern.nix;
+  creds = self.lib.credentials;
+  oauthLib = self.lib.oauth;
   helper = pkgs.writeShellScriptBin "provenance-oauth" ''
     export PATH=${lib.makeBinPath (cfg.recoveryPlugins ++ [pkgs.coreutils])}:"$PATH"
     exec ${lib.getExe cfg.package} "$@"
@@ -16,20 +17,17 @@
     lib.mapAttrsToList (id: settings: let
       named = value.enrollments ? ${id};
       inherit (settings) provider;
-      name = "provenance-oauth-${user}-${id}";
-      stateDirectory = "/var/lib/${name}";
-      manifest = pkgs.writeText "${name}.json" (builtins.toJSON {
-        version = 1;
-        target =
-          {
-            host = config.networking.hostName;
-            inherit user provider;
-            inherit (settings) profile account;
-          }
-          // lib.optionalAttrs named {enrollment = id;};
-        inherit stateDirectory;
-        inherit (settings) recoveryRecipients;
-      });
+      name = oauthLib.unitName user id;
+      stateDirectory = oauthLib.stateDirectory user id;
+      manifest = oauthLib.mkEnrollmentManifestFile pkgs {
+        host = config.networking.hostName;
+        inherit user provider stateDirectory;
+        inherit (settings) profile account recoveryRecipients;
+        enrollment =
+          if named
+          then id
+          else null;
+      };
     in {
       inherit user id provider named settings name manifest stateDirectory;
     })
@@ -78,7 +76,7 @@
       UMask = "0077";
       StateDirectory = entry.name;
       StateDirectoryMode = "0700";
-      LoadCredential = ["enrollment:${entry.settings.enrollmentFile}"];
+      LoadCredential = [(creds.mkLoadCredential "enrollment" entry.settings.enrollmentFile)];
       ExecStart = "${lib.getExe helper} --config ${entry.manifest} apply --enrollment %d/enrollment${lib.optionalString initialize " --initialize"}";
       NoNewPrivileges = true;
       PrivateTmp = true;
@@ -160,11 +158,11 @@ in {
         cfg.users
         ++ lib.concatMap (entry: [
           {
-            assertion = builtins.match enrollmentIdPattern entry.id != null;
+            assertion = oauthLib.isValidEnrollmentId entry.id;
             message = "provenance OAuth: invalid enrollment ID '${entry.id}'.";
           }
           {
-            assertion = (entry.provider == "openai" && builtins.elem entry.settings.profile ["chatgpt" "opencode"]) || (entry.provider == "google" && builtins.elem entry.settings.profile ["drive-file" "drive" "antigravity"]);
+            assertion = oauthLib.isValidProviderProfile entry.provider entry.settings.profile;
             message = "provenance OAuth: unsupported provider/profile pair '${entry.provider}/${entry.settings.profile}'.";
           }
           {
@@ -172,8 +170,12 @@ in {
             message = "provenance OAuth requires an existing local user with a simple identifier.";
           }
           {
-            assertion = lib.hasPrefix "/" entry.settings.enrollmentFile && !(lib.hasPrefix "/nix/store/" entry.settings.enrollmentFile);
-            message = "provenance OAuth enrollmentFile must be an absolute runtime path, never a Nix-store secret.";
+            assertion = creds.isLiteralRuntimePath entry.settings.enrollmentFile;
+            message = "provenance OAuth enrollmentFile must be a literal absolute runtime path outside the Nix store.";
+          }
+          {
+            assertion = lib.all oauthLib.isPublicRecoveryRecipient entry.settings.recoveryRecipients;
+            message = "provenance OAuth recoveryRecipients must contain only public age X25519, SSH (ssh-ed25519/ssh-rsa), or age plugin recipient keys (never private keys or Nix string context).";
           }
         ])
         entries;
