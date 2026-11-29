@@ -53,8 +53,11 @@
     if !isOidcProviderOp op
     then true
     else
-      builtins.attrNames op
-      == ["@type" "object" "value"]
+      (
+        builtins.attrNames op
+        == ["@type" "object" "value"]
+        || (builtins.attrNames op == ["@type" "id" "object" "value"] && op.id == "singleton")
+      )
       && op."@type" == "update"
       && isSafeProviderPayload op.value;
   postgres = cfg.datastore.postgresql;

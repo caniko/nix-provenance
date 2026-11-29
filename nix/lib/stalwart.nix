@@ -52,6 +52,7 @@
   isNonEmptyText = value:
     lib.isString value
     && builtins.match ".*[[:cntrl:]].*" value == null
+    && value == trimRustWhitespace value
     && stripRustWhitespace value != "";
 in {
   inherit credentialPath mkBindSecretFile isValidProviderSecretKey isNonEmptyText trimRustWhitespace;

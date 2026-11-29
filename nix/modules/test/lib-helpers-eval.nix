@@ -100,6 +100,18 @@
         User = "%i";
       };
     };
+    "%n@".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
+    "%n@alice".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
+    "foo@".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "alice";
+    };
     "double@at@alice".serviceConfig = {
       ExecStart = "/bin/worker";
       User = "%i";
@@ -338,6 +350,20 @@ in
   assert !(creds.isInstanceOwned {
     services = mockServices;
     unit = "renamed@alice";
+    user = "alice";
+  });
+  assert !(creds.isTemplateOwned {
+    services = mockServices;
+    template = "%n@";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "%n@alice";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "foo@";
     user = "alice";
   });
   assert !(creds.isInstanceOwned {
@@ -646,6 +672,11 @@ in
     issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
     requireAudience = "stalwart-webui";
     description = "";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    description = " Mail OIDC ";
   });
   assert fails (swlib.oidcDirectory {
     issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";

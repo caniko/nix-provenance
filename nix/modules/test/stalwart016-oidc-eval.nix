@@ -217,7 +217,31 @@
           filePath = "/run/credentials/stalwart.service/internal_oauth_key";
         };
       }
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        id = "singleton";
+        value.requireClientRegistration = false;
+      }
     ];
+  };
+  invalidIdProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        id = "not-singleton";
+        value.requireClientRegistration = false;
+      }
+    ];
+  };
+  paddedDescriptionDir = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      requireAudience = "stalwart-webui";
+      description = " Mail OIDC ";
+    };
   };
   emptyClaimsDir = evaluate {
     services.stalwart016.oidc.directory = {
@@ -374,6 +398,9 @@ in
   assert fails partialSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails extraFieldProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed validProviderRegistry == [];
+  assert failed invalidIdProviderRegistry != [];
+  assert fails invalidIdProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert failed paddedDescriptionDir != [];
   assert failed emptyClaimsDir != [];
   assert failed unicodeWsClaimsDir != [];
   assert failed whitespaceAudienceDir != [];

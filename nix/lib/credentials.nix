@@ -97,8 +97,20 @@
   in
     lib.isString name
     && lib.hasSuffix "@" name
-    && prefix != ""
-    && !(lib.hasInfix "@" prefix);
+    && isSafeName prefix;
+
+  isConcreteUnitName = name:
+    if !lib.isString name
+    then false
+    else if lib.hasInfix "@" name
+    then let
+      parts = lib.splitString "@" name;
+    in
+      builtins.length parts
+      == 2
+      && isSafeName (builtins.elemAt parts 0)
+      && isSafeName (builtins.elemAt parts 1)
+    else isSafeName name;
 
   isTemplateOwned = {
     services,
@@ -111,12 +123,12 @@
     && hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
-  # Verify that `unit` defines a strict literal unquoted ExecStart path, emits
-  # the matching `<unit>.service` unit name, and explicitly pins `User` to
-  # `user` (or `%i` when the unit name carries a single `@<user>` template
-  # separator). Non-literal systemd ExecStart syntax (quotes, prefixes,
-  # specifiers, command separators) and template-inherited ownership are
-  # intentionally refused.
+  # Verify that `unit` is a concrete literal service or template-instance name,
+  # defines a strict literal unquoted ExecStart path, emits the matching
+  # `<unit>.service` unit name, and explicitly pins `User` to `user` (or `%i`
+  # when the unit name carries a single `@<user>` template separator).
+  # Non-literal systemd ExecStart syntax (quotes, prefixes, specifiers, command
+  # separators) and template-inherited ownership are intentionally refused.
   isInstanceOwned = {
     services,
     unit,
@@ -124,20 +136,16 @@
   }: let
     svcCfg = (services.${unit} or {}).serviceConfig or {};
     explicitUser = svcCfg.User or null;
-    prefix = lib.removeSuffix "@${user}" unit;
   in
     isSafeUser user
+    && isConcreteUnitName unit
     && resolvedUnitName services unit == "${unit}.service"
     && hasLiteralExecStart services unit
     && (
       explicitUser
       == user
       || (
-        explicitUser
-        == "%i"
-        && lib.hasSuffix "@${user}" unit
-        && prefix != ""
-        && !(lib.hasInfix "@" prefix)
+        explicitUser == "%i" && lib.hasSuffix "@${user}" unit
       )
     );
 
