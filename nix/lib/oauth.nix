@@ -7,6 +7,40 @@
 }: let
   enrollmentIdPattern = import ./oauth-enrollment-id-pattern.nix;
 
+  isAbsolutePath = value:
+    lib.isString value
+    && lib.hasPrefix "/" value
+    && value != "/"
+    && !lib.hasInfix "//" value
+    && !lib.hasInfix "/./" value
+    && !lib.hasInfix "/../" value
+    && !(lib.hasSuffix "/." value)
+    && !(lib.hasSuffix "/.." value)
+    && builtins.match ".*[[:cntrl:]].*" value == null;
+
+  isRuntimeDirectoryPath = value:
+    isAbsolutePath value
+    && !(builtins.hasContext value)
+    && value != "/nix/store"
+    && !lib.hasPrefix "/nix/store/" value
+    && value != builtins.storeDir
+    && !lib.hasPrefix "${builtins.storeDir}/" value;
+
+  isCommandPath = value:
+    lib.isString value
+    && value != ""
+    && builtins.match ".*[[:cntrl:]].*" value == null
+    && (
+      if lib.hasInfix "/" value
+      then isAbsolutePath value
+      else builtins.match "[A-Za-z0-9._+-]+" value != null
+    );
+
+  validateRuntimeDirectory = field: value:
+    if isRuntimeDirectoryPath value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a normalized absolute runtime directory string outside the Nix store without Nix string context.";
+
   validateRuntimePath = field: value:
     if credentials.isLiteralRuntimePath value
     then value
@@ -17,10 +51,15 @@
     then null
     else validateRuntimePath field value;
 
-  validateCommandString = field: value:
-    if lib.isString value && value != ""
+  validateCommandPath = field: value:
+    if isCommandPath value
     then value
-    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a non-empty command string.";
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be an absolute path or bare command name string.";
+
+  validateAbsoluteCommandPath = field: value:
+    if isAbsolutePath value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be an explicit normalized absolute path string.";
 
   supportedProfiles = {
     openai = ["chatgpt" "opencode"];
@@ -128,6 +167,27 @@
   in
     pkgs.writeText "${unitName manifest.target.user id}.json" (builtins.toJSON manifest);
 
+  isSafeT3OriginUrl = schemes: value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && value != ""
+    && builtins.match ".*[[:cntrl:][:space:]].*" value == null
+    && !(lib.any (ch: lib.hasInfix ch value) (rustWhitespaceChars ++ c1ControlChars))
+    && (let
+      scheme = lib.findFirst (s: lib.hasPrefix s value) null schemes;
+      rest = lib.removePrefix scheme value;
+      authority = lib.removeSuffix "/" rest;
+    in
+      scheme
+      != null
+      && authority != ""
+      && !(lib.any (ch: lib.hasInfix ch authority) ["/" "?" "#" "@"]));
+
+  validateT3OriginUrl = schemes: field: value:
+    if isSafeT3OriginUrl schemes value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a bare origin URL (${lib.concatStringsSep "/" schemes}) without credentials, query, fragment, path, whitespace, or Nix string context.";
+
   mkT3EnrollmentManifest = {
     user,
     baseDir,
@@ -136,25 +196,25 @@
     peers ? [],
   }: {
     inherit user;
-    baseDir = validateRuntimePath "baseDir" baseDir;
-    t3 = validateCommandString "t3" t3;
+    baseDir = validateRuntimeDirectory "baseDir" baseDir;
+    t3 = validateCommandPath "t3" t3;
     desktop =
       if desktop == null
       then null
-      else validateCommandString "desktop" desktop;
+      else validateCommandPath "desktop" desktop;
     peers =
       map (peer: {
         environmentId = peer.environmentId or null;
         inherit (peer) access;
-        urls = peer.urls or [];
+        urls = map (validateT3OriginUrl ["http://" "https://"] "peer.urls") (peer.urls or []);
         pairingCodeFile = validateOptionalRuntimePath "pairingCodeFile" (peer.pairingCodeFile or null);
         owner =
           if (peer.owner or null) == null
           then null
           else {
             inherit (peer.owner) host;
-            t3 = validateCommandString "owner.t3" peer.owner.t3;
-            baseDir = validateRuntimePath "owner.baseDir" peer.owner.baseDir;
+            t3 = validateAbsoluteCommandPath "owner.t3" peer.owner.t3;
+            baseDir = validateRuntimeDirectory "owner.baseDir" peer.owner.baseDir;
           };
         desktop =
           if (peer.desktop or null) == null
@@ -164,7 +224,8 @@
               if (peer.desktop.bearer or null) == null
               then null
               else {
-                inherit (peer.desktop.bearer) httpBaseUrl wsBaseUrl;
+                httpBaseUrl = validateT3OriginUrl ["http://" "https://"] "desktop.bearer.httpBaseUrl" peer.desktop.bearer.httpBaseUrl;
+                wsBaseUrl = validateT3OriginUrl ["ws://" "wss://"] "desktop.bearer.wsBaseUrl" peer.desktop.bearer.wsBaseUrl;
                 credentialFile = validateOptionalRuntimePath "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
               };
             ssh =
@@ -186,6 +247,10 @@ in {
     supportedProfiles
     isValidEnrollmentId
     isValidProviderProfile
+    isAbsolutePath
+    isRuntimeDirectoryPath
+    isCommandPath
+    isSafeT3OriginUrl
     unitName
     stateDirectory
     mkEnrollmentManifest

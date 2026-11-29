@@ -1086,6 +1086,105 @@ in
     "@type" = "EnvironmentVariable";
     variableName = "OAUTH_KEY";
   };
+  # State directories permit ordinary path characters like spaces and brackets
+  # while still rejecting Nix path literals, /nix/store, and Nix string context.
+  assert (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/var/lib/T3 [work]";
+    t3 = "${pkgs.coreutils}/bin/true";
+    peers = [
+      {
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        owner = {
+          host = "atlas";
+          t3 = "${pkgs.coreutils}/bin/true";
+          baseDir = "/var/lib/T3 [owner]";
+        };
+      }
+    ];
+  }).baseDir
+  == "/var/lib/T3 [work]";
+  assert builtins.hasContext
+  (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/var/lib/t3";
+    t3 = "${pkgs.coreutils}/bin/true";
+  }).t3;
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    t3 = "relative/t3";
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = " ";
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        owner = {
+          host = "atlas";
+          t3 = "t3";
+          baseDir = "/var/lib/t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        urls = ["https://user:secret@atlas.example.ts.net"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        urls = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "https://atlas.example.ts.net")];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        urls = ["https://atlas.example.ts.net"];
+        desktop.bearer = {
+          httpBaseUrl = "https://user:secret@atlas.example.ts.net/";
+          wsBaseUrl = "wss://atlas.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        urls = ["https://atlas.example.ts.net"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net/";
+          wsBaseUrl = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "wss://atlas.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = ./lib-helpers-eval.nix;

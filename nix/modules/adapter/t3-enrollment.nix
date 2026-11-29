@@ -11,33 +11,11 @@
   # Secret files stay in private runtime storage. Paths may be declared here;
   # their contents never enter the Nix store or this manifest.
   privatePath = creds.isLiteralRuntimePath;
-
-  absolutePath = value:
-    lib.isString value
-    && lib.hasPrefix "/" value
-    && value != "/"
-    && !lib.hasInfix "//" value
-    && !lib.hasInfix "/./" value
-    && !lib.hasInfix "/../" value
-    && !(lib.hasSuffix "/." value)
-    && !(lib.hasSuffix "/.." value)
-    && builtins.match ".*[[:cntrl:]].*" value == null;
-
-  commandPath = value:
-    lib.isString value
-    && value != ""
-    && builtins.match ".*[[:cntrl:]].*" value == null
-    && (
-      if lib.hasInfix "/" value
-      then
-        lib.hasPrefix "/" value
-        && !lib.hasInfix "//" value
-        && !lib.hasInfix "/./" value
-        && !lib.hasInfix "/../" value
-        && !(lib.hasSuffix "/." value)
-        && !(lib.hasSuffix "/.." value)
-      else builtins.match "[A-Za-z0-9._+-]+" value != null
-    );
+  absolutePath = oauthLib.isAbsolutePath;
+  runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
+  commandPath = oauthLib.isCommandPath;
+  httpOriginUrl = oauthLib.isSafeT3OriginUrl ["http://" "https://"];
+  wsOriginUrl = oauthLib.isSafeT3OriginUrl ["ws://" "wss://"];
 
   accessType = lib.types.enum [
     "read-only"
@@ -234,7 +212,7 @@ in {
         message = "nix-provenance.t3Enrollment may only enroll an existing Unix user.";
       }
       {
-        assertion = privatePath cfg.baseDir;
+        assertion = runtimeDirPath cfg.baseDir;
         message = "nix-provenance.t3Enrollment.baseDir must be an explicit absolute runtime path outside the Nix store.";
       }
       {
@@ -243,7 +221,7 @@ in {
             peer:
               peer.owner
               == null
-              || (absolutePath peer.owner.t3 && privatePath peer.owner.baseDir)
+              || (absolutePath peer.owner.t3 && runtimeDirPath peer.owner.baseDir)
           )
           cfg.peers;
         message = "nix-provenance.t3Enrollment owner t3/baseDir must be explicit absolute paths; baseDir must stay outside the Nix store.";
@@ -265,8 +243,20 @@ in {
         message = "nix-provenance.t3Enrollment.desktop is required when a peer declares desktop routes.";
       }
       {
-        assertion = lib.all (peer: peer.urls != []) cfg.peers;
-        message = "nix-provenance.t3Enrollment peers must declare at least one URL.";
+        assertion = lib.all (peer: peer.urls != [] && lib.all httpOriginUrl peer.urls) cfg.peers;
+        message = "nix-provenance.t3Enrollment peers must declare at least one safe bare http(s) origin URL without credentials or Nix string context.";
+      }
+      {
+        assertion =
+          lib.all (
+            peer:
+              peer.desktop
+              == null
+              || peer.desktop.bearer == null
+              || (httpOriginUrl peer.desktop.bearer.httpBaseUrl && wsOriginUrl peer.desktop.bearer.wsBaseUrl)
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment desktop bearer URLs must be safe bare http(s)/ws(s) origin URLs without credentials or Nix string context.";
       }
       {
         assertion = lib.all (peer: peer.desktop == null || peer.desktop.bearer != null || peer.desktop.ssh != null) cfg.peers;
