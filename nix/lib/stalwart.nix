@@ -5,14 +5,15 @@
   # 0.16 registry SET fields serialise as objects `{ "<value>" = true; }`, not JSON
   # arrays (verified against the 0.16.7 binary in phase 06; arrays are rejected).
   toSet = xs: lib.genAttrs xs (_: true);
-  credentialPath = name: "/run/credentials/stalwart.service/${name}";
+  credentialPath = name: credentials.runtimePath "stalwart" name;
   mkBindSecretFile = filePath: {
     "@type" = "File";
     inherit filePath;
   };
   # Store-rendered OidcProvider plans must never embed inline secret values,
-  # unexpected extra fields, or Nix store paths; accept only exact File
-  # (literal runtime path) or exact EnvironmentVariable (safe variable name).
+  # unexpected extra fields, Nix string context, or Nix store paths; accept
+  # only exact File (literal runtime path) or exact EnvironmentVariable (safe
+  # variable name).
   isValidProviderSecretKey = key:
     builtins.isAttrs key
     && (
@@ -20,13 +21,16 @@
         builtins.attrNames key
         == ["@type" "filePath"]
         && key."@type" == "File"
+        && !(builtins.hasContext key."@type")
         && credentials.isLiteralRuntimePath key.filePath
       )
       || (
         builtins.attrNames key
         == ["@type" "variableName"]
         && key."@type" == "EnvironmentVariable"
+        && !(builtins.hasContext key."@type")
         && lib.isString key.variableName
+        && !(builtins.hasContext key.variableName)
         && builtins.match "[A-Za-z_][A-Za-z0-9_]*" key.variableName != null
       )
     );
@@ -51,6 +55,7 @@
     lib.replaceStrings rustWhitespaceChars (map (_: "") rustWhitespaceChars) value;
   isNonEmptyText = value:
     lib.isString value
+    && !(builtins.hasContext value)
     && builtins.match ".*[[:cntrl:]].*" value == null
     && value == trimRustWhitespace value
     && stripRustWhitespace value != "";

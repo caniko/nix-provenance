@@ -576,6 +576,12 @@ in
   == ["a:/run/a" "b:/run/b"];
   assert creds.runtimePath "svc" "tok" == "/run/credentials/svc.service/tok";
   assert creds.credentialDirPath "tok" == "%d/tok";
+  assert fails (creds.runtimePath "../svc" "tok");
+  assert fails (creds.runtimePath "svc" "../tok");
+  assert fails (creds.credentialDirPath "../tok");
+  assert fails (creds.mkLoadCredential (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "api") "/run/agenix/api");
+  assert !(creds.isSafeName (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "api"));
+  assert !(creds.isSafeUser (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "alice"));
   assert creds.materializationUnits mockServices == ["agenix-install-secrets.service" "agenix-chown.service"];
   assert unitOrdering.after == ["agenix-install-secrets.service" "agenix-chown.service" "provenance-oauth-alice-openai.service"];
   assert unitOrdering.wants == ["provenance-oauth-alice-openai.service"];
@@ -749,6 +755,8 @@ in
   assert builtins.elem immichLib.provisionTokenPatches.legacy ((immichLib.patchPackage (pkgs.immich.overrideAttrs {patches = null;})).patches);
   # lib.stalwart checks
   assert swlib.credentialPath "internal_oauth_key" == "/run/credentials/stalwart.service/internal_oauth_key";
+  assert fails (swlib.credentialPath "../escape");
+  assert fails (swlib.mkCredentialSecret "../escape");
   assert swlib.mkCredentialSecret "internal_oauth_key"
   == {
     "@type" = "File";
@@ -875,6 +883,15 @@ in
   });
   assert fails (swlib.oidcProvider {
     encryptionKey = swlib.mkBindSecretEnv "BAD-NAME";
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretEnv (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "OAUTH_KEY");
+  });
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "EnvironmentVariable";
+      variableName = "OAUTH_KEY";
+    };
   });
   assert (swlib.oidcProvider {
     encryptionKey = swlib.mkBindSecretEnv "OAUTH_KEY";

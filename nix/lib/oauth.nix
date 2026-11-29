@@ -20,7 +20,7 @@
   };
 
   isValidEnrollmentId = id:
-    lib.isString id && builtins.match enrollmentIdPattern id != null;
+    lib.isString id && !(builtins.hasContext id) && builtins.match enrollmentIdPattern id != null;
 
   isValidProviderProfile = provider: profile:
     builtins.elem profile (supportedProfiles.${provider} or []);

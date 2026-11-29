@@ -247,7 +247,12 @@
   # Strict allowlist: every credential directive on stalwart.service must use a
   # literal `creds.isSafeName` ID (rejecting empty resets, whitespace padding,
   # `%` specifiers, quotes, globs, and control characters outright).
-  credentialIdOf = entry: builtins.head (lib.splitString ":" entry);
+  # `lib.splitString` propagates string context from the right-hand path of
+  # unrelated `types.path` fixtures (e.g. `recovery_admin_password`) onto the
+  # left-hand ID slice, so discard context only when inspecting already-joined
+  # `id:path` directives; the OIDC credential ID, file path, and matched entry
+  # are still checked for zero string context directly.
+  credentialIdOf = entry: builtins.unsafeDiscardStringContext (builtins.head (lib.splitString ":" entry));
   isLiteralKeyValueCredential = entry:
     lib.isString entry
     && entry == lib.strings.trim entry
@@ -892,6 +897,7 @@ in {
             && allKeyValueCredentialsLiteral
             && allImportCredentialsLiteral
             && oidcEncryptionKeyEntries == [expectedOidcEncryptionKeyEntry]
+            && !(lib.any builtins.hasContext oidcEncryptionKeyEntries)
             && collidingCredentialEntries == []
             && !(builtins.elem oidcProv.encryptionKeyCredential effectiveImportCredentials));
         message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a literal safe name uniquely bound by LoadCredential; all credential directives on stalwart.service must use literal safe IDs without resets, specifiers, whitespace, quotes, globs, or collisions.";

@@ -42,10 +42,12 @@
 
   isSafeUser = value:
     lib.isString value
+    && !(builtins.hasContext value)
     && builtins.match "[a-z_][a-z0-9_-]{0,31}" value != null;
 
   isSafeName = value:
     lib.isString value
+    && !(builtins.hasContext value)
     && builtins.match "[a-zA-Z0-9][a-zA-Z0-9_.-]*" value != null
     && value != "..";
 
@@ -161,9 +163,17 @@
   mkLoadCredentials = bindings:
     lib.mapAttrsToList mkLoadCredential bindings;
 
-  runtimePath = unit: name: "/run/credentials/${unit}.service/${name}";
+  runtimePath = unit: name:
+    if !isConcreteUnitName unit
+    then throw "credentials.runtimePath: unit '${toString unit}' must be a concrete literal service or template-instance name."
+    else if !isSafeName name
+    then throw "credentials.runtimePath: credential name '${toString name}' must be a safe literal identifier."
+    else "/run/credentials/${unit}.service/${name}";
 
-  credentialDirPath = name: "%d/${name}";
+  credentialDirPath = name:
+    if !isSafeName name
+    then throw "credentials.credentialDirPath: credential name '${toString name}' must be a safe literal identifier."
+    else "%d/${name}";
 
   # agenix has no `agenix.service`; secret materialization is either the
   # sysusers units below or the activation script (nothing to order against).
