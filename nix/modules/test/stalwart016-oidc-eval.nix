@@ -361,6 +361,14 @@
     };
     systemd.services.stalwart.serviceConfig.LoadCredential = lib.mkAfter ["internal_oauth_key:/run/agenix/unrelated"];
   };
+  contextualBoundCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+    systemd.services.stalwart.serviceConfig.LoadCredential =
+      lib.mkForce [(ctxPrefix + "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key")];
+  };
   collidingEncryptedCred = evaluate {
     services.stalwart016.oidc.provider = {
       enable = true;
@@ -476,6 +484,7 @@ in
   assert failed collidingRecoveryCred != [];
   assert failed collidingPgCred != [];
   assert failed collidingMergedCred != [];
+  assert failed contextualBoundCred != [];
   assert failed collidingEncryptedCred != [];
   assert failed collidingPaddedEncryptedCred != [];
   assert failed resetEncryptedCred != [];

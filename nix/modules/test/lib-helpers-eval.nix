@@ -337,6 +337,7 @@ in
     template = "worker@";
   };
   assert creds.isLiteralExecEntry "/bin/worker --flag";
+  assert creds.isLiteralExecEntry "/bin/worker --url=https://atlas.example.test:8443/v1 --tags=a,b --user=alice@host";
   # Package-backed and contextual ExecStart commands are intentionally accepted
   # as long as they satisfy the strict unquoted syntactic allowlist.
   assert builtins.hasContext "${pkgs.coreutils}/bin/true --version";
@@ -350,6 +351,14 @@ in
   assert creds.isLiteralExecEntry (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/bin/worker --flag");
   assert !(creds.isLiteralExecEntry "!/bin/worker");
   assert !(creds.isLiteralExecEntry "/bin/true ; /bin/false");
+  assert !(creds.isLiteralExecEntry "/bin/echo x | y");
+  assert !(creds.isLiteralExecEntry "/bin/echo sample > output");
+  assert !(creds.isLiteralExecEntry "/bin/echo sample < input");
+  assert !(creds.isLiteralExecEntry "/bin/echo x && y");
+  assert !(creds.isLiteralExecEntry "/bin/echo (sub)");
+  assert !(creds.isLiteralExecEntry "/bin/echo `id`");
+  assert !(creds.isLiteralExecEntry "/bin/echo {a,b}");
+  assert !(creds.isLiteralExecEntry "/bin/echo #comment");
   assert !(creds.isLiteralExecEntry "/bin/echo \"quoted\"");
   assert !(creds.isLiteralExecEntry "/bin/echo 'quoted'");
   assert !(creds.isLiteralExecEntry "/bin/echo %i");
@@ -625,6 +634,35 @@ in
   }).readGroup
   == "_nexus";
   assert fails (self.lib.mkTokenContract {
+    name = "ctx-issuer";
+    issuer = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "ctx-audience";
+    issuer = "https://auth.example.test";
+    audience = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "a")];
+    principal = "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "ctx-principal";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "p";
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
+    name = "ctx-scope";
+    issuer = "https://auth.example.test";
+    audience = "a";
+    principal = "p";
+    scopes = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "openid")];
+    tokenFile = "/run/agenix/tok";
+  });
+  assert fails (self.lib.mkTokenContract {
     name = "bad/name";
     issuer = "https://auth.example.test";
     audience = "a";
@@ -716,10 +754,74 @@ in
   });
   # lib.oauth checks
   assert oauth.isValidEnrollmentId "work-1" && !(oauth.isValidEnrollmentId "Bad_ID");
+  assert !(oauth.isValidEnrollmentId (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "work"));
   assert oauth.isValidProviderProfile "openai" "opencode" && oauth.isValidProviderProfile "google" "antigravity";
   assert !(oauth.isValidProviderProfile "openai" "drive");
+  assert !(oauth.isValidProviderProfile (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "openai") "opencode");
+  assert !(oauth.isValidProviderProfile "openai" (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "opencode"));
   assert oauth.unitName "alice" "work" == "provenance-oauth-alice-work";
   assert oauth.stateDirectory "alice" "work" == "/var/lib/provenance-oauth-alice-work";
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = "Bad_ID";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "work";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails ((oauth.mkEnrollmentManifestFile pkgs {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = "Bad_ID";
+    recoveryRecipients = ["age1example"];
+  }).drvPath);
+  assert fails ((oauth.mkEnrollmentManifestFile pkgs {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    enrollment = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "work";
+    recoveryRecipients = ["age1example"];
+  }).drvPath);
+  assert fails (oauth.mkEnrollmentManifest {
+    host = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    stateDirectory = "/nix/store/bad-state";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "age1example")];
+  });
   assert oauthManifest
   == {
     version = 1;

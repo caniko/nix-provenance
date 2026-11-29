@@ -68,13 +68,12 @@
         else acc ++ [entry]
     ) [] (asList value);
 
-  forbiddenExecChars = ["%" "$" "\\" "\"" "'" "*" "?" "[" "]" ";"];
-
   # Strict syntactic allowlist: an effective ExecStart entry must begin directly
-  # with an unquoted literal absolute executable path and contain no quotes,
-  # backslashes, specifiers, environment variable substitutions (`$`), globs,
-  # command separators `;`, control chars, or leading/trailing whitespace
-  # anywhere in the entry.
+  # with an unquoted literal absolute executable path (`/[A-Za-z0-9._+/@-]+`)
+  # optionally followed by space-separated unquoted literal arguments drawn only
+  # from `[A-Za-z0-9._+/@:=,-]+` (rejecting systemd prefixes, specifiers,
+  # quotes, escapes, globs, shell operators/redirections/subshells, control
+  # characters, and leading/trailing/non-ASCII whitespace).
   #
   # Unlike `isLiteralRuntimePath` and literal identifier validators (which reject
   # Nix string context to keep runtime secrets out of store closures),
@@ -83,10 +82,7 @@
   # store paths, so Nix string context is intentionally allowed.
   isLiteralExecEntry = entry:
     lib.isString entry
-    && !(hasEdgeWhitespace entry)
-    && builtins.match ".*[[:cntrl:]].*" entry == null
-    && !(lib.any (char: lib.hasInfix char entry) forbiddenExecChars)
-    && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
+    && builtins.match "/[A-Za-z0-9._+/@-]+( +[A-Za-z0-9._+/@:=,-]+)*" entry != null;
 
   hasExecStart = services: name:
     effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null) != [];

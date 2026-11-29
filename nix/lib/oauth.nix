@@ -23,11 +23,18 @@
     lib.isString id && !(builtins.hasContext id) && builtins.match enrollmentIdPattern id != null;
 
   isValidProviderProfile = provider: profile:
-    builtins.elem profile (supportedProfiles.${provider} or []);
+    lib.isString provider
+    && !(builtins.hasContext provider)
+    && lib.isString profile
+    && !(builtins.hasContext profile)
+    && builtins.elem profile (supportedProfiles.${provider} or []);
 
   unitName = user: id: "provenance-oauth-${user}-${id}";
 
   stateDirectory = user: id: "/var/lib/${unitName user id}";
+
+  isNonEmptyLiteral = value:
+    lib.isString value && !(builtins.hasContext value) && value != "";
 
   mkEnrollmentManifest = {
     host,
@@ -47,24 +54,37 @@
       if stateDirectory != null
       then stateDirectory
       else "/var/lib/${unitName user id}";
-  in {
-    version = 1;
-    target =
-      {
-        inherit host user provider profile account;
-      }
-      // lib.optionalAttrs (enrollment != null) {inherit enrollment;};
-    stateDirectory = resolvedStateDirectory;
-    inherit recoveryRecipients;
-  };
+  in
+    if !isValidEnrollmentId id
+    then throw "oauth.mkEnrollmentManifest: enrollment ID '${toString id}' must match ${enrollmentIdPattern} without Nix string context."
+    else if !isValidProviderProfile provider profile
+    then throw "oauth.mkEnrollmentManifest: unsupported provider/profile pair '${toString provider}/${toString profile}'."
+    else if !(lib.isString user && !(builtins.hasContext user) && builtins.match "[a-zA-Z0-9_-]+" user != null)
+    then throw "oauth.mkEnrollmentManifest: user '${toString user}' must be a literal local username identifier."
+    else if !isNonEmptyLiteral host
+    then throw "oauth.mkEnrollmentManifest: host must be a non-empty literal string without Nix string context."
+    else if !isNonEmptyLiteral account
+    then throw "oauth.mkEnrollmentManifest: account must be a non-empty literal string without Nix string context."
+    else if !(builtins.isList recoveryRecipients && recoveryRecipients != [] && lib.all isNonEmptyLiteral recoveryRecipients)
+    then throw "oauth.mkEnrollmentManifest: recoveryRecipients must be a non-empty list of non-empty literal strings without Nix string context."
+    else if !(credentials.isLiteralRuntimePath resolvedStateDirectory)
+    then throw "oauth.mkEnrollmentManifest: stateDirectory must be a literal absolute runtime path string outside the Nix store."
+    else {
+      version = 1;
+      target =
+        {
+          inherit host user provider profile account;
+        }
+        // lib.optionalAttrs (enrollment != null) {inherit enrollment;};
+      stateDirectory = resolvedStateDirectory;
+      inherit recoveryRecipients;
+    };
 
   mkEnrollmentManifestFile = pkgs: spec: let
-    id =
-      if (spec.enrollment or null) != null
-      then spec.enrollment
-      else spec.provider;
+    manifest = mkEnrollmentManifest spec;
+    id = manifest.target.enrollment or manifest.target.provider;
   in
-    pkgs.writeText "${unitName spec.user id}.json" (builtins.toJSON (mkEnrollmentManifest spec));
+    pkgs.writeText "${unitName manifest.target.user id}.json" (builtins.toJSON manifest);
 
   mkT3EnrollmentManifest = {
     user,
