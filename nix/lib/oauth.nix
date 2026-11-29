@@ -36,6 +36,40 @@
   isNonEmptyLiteral = value:
     lib.isString value && !(builtins.hasContext value) && value != "";
 
+  # Match crates/provenance-oauth/src/lib.rs Target::validate():
+  # host, user, and non-opencode account must be 1..=128 ASCII [A-Za-z0-9_-].
+  isTargetIdentifier = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && builtins.stringLength value >= 1
+    && builtins.stringLength value <= 128
+    && builtins.match "[A-Za-z0-9_-]+" value != null;
+
+  # Match Rust char::is_whitespace (White_Space) and C1 char::is_control
+  # (U+0080..U+009F) for crates/provenance-oauth/src/opencode.rs valid_label().
+  rustWhitespaceChars = builtins.fromJSON ''
+    ["\t","\n","\u000b","\u000c","\r"," ","\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003","\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"]
+  '';
+  c1ControlChars = builtins.fromJSON ''
+    ["\u0080","\u0081","\u0082","\u0083","\u0084","\u0085","\u0086","\u0087","\u0088","\u0089","\u008a","\u008b","\u008c","\u008d","\u008e","\u008f","\u0090","\u0091","\u0092","\u0093","\u0094","\u0095","\u0096","\u0097","\u0098","\u0099","\u009a","\u009b","\u009c","\u009d","\u009e","\u009f"]
+  '';
+  stripRustWhitespace = value:
+    lib.replaceStrings rustWhitespaceChars (map (_: "") rustWhitespaceChars) value;
+
+  isValidOpencodeLabel = label:
+    lib.isString label
+    && !(builtins.hasContext label)
+    && builtins.stringLength label <= 256
+    && !(lib.hasPrefix "-" label)
+    && builtins.match ".*[[:cntrl:]].*" label == null
+    && !(lib.any (ch: lib.hasInfix ch label) c1ControlChars)
+    && stripRustWhitespace label != "";
+
+  isValidTargetAccount = profile: account:
+    if profile == "opencode"
+    then isValidOpencodeLabel account
+    else isTargetIdentifier account;
+
   mkEnrollmentManifest = {
     host,
     user,
@@ -59,12 +93,12 @@
     then throw "oauth.mkEnrollmentManifest: enrollment ID '${toString id}' must match ${enrollmentIdPattern} without Nix string context."
     else if !isValidProviderProfile provider profile
     then throw "oauth.mkEnrollmentManifest: unsupported provider/profile pair '${toString provider}/${toString profile}'."
-    else if !(lib.isString user && !(builtins.hasContext user) && builtins.match "[a-zA-Z0-9_-]+" user != null)
-    then throw "oauth.mkEnrollmentManifest: user '${toString user}' must be a literal local username identifier."
-    else if !isNonEmptyLiteral host
-    then throw "oauth.mkEnrollmentManifest: host must be a non-empty literal string without Nix string context."
-    else if !isNonEmptyLiteral account
-    then throw "oauth.mkEnrollmentManifest: account must be a non-empty literal string without Nix string context."
+    else if !isTargetIdentifier user
+    then throw "oauth.mkEnrollmentManifest: user '${toString user}' must be a 1..128 character literal identifier ([A-Za-z0-9_-]+) without Nix string context."
+    else if !isTargetIdentifier host
+    then throw "oauth.mkEnrollmentManifest: host '${toString host}' must be a 1..128 character literal identifier ([A-Za-z0-9_-]+) without Nix string context."
+    else if !isValidTargetAccount profile account
+    then throw "oauth.mkEnrollmentManifest: account '${toString account}' is invalid for profile '${profile}'."
     else if !(builtins.isList recoveryRecipients && recoveryRecipients != [] && lib.all isNonEmptyLiteral recoveryRecipients)
     then throw "oauth.mkEnrollmentManifest: recoveryRecipients must be a non-empty list of non-empty literal strings without Nix string context."
     else if !(credentials.isLiteralRuntimePath resolvedStateDirectory)

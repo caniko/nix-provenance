@@ -88,9 +88,11 @@
     effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null) != [];
 
   hasLiteralExecStart = services: name: let
-    entries = effectiveExecEntries ((services.${name} or {}).serviceConfig.ExecStart or null);
+    raw = asList ((services.${name} or {}).serviceConfig.ExecStart or null);
+    entries = effectiveExecEntries raw;
   in
-    entries != [] && lib.all isLiteralExecEntry entries;
+    lib.all (entry: entry == "" || isLiteralExecEntry entry) raw
+    && entries != [];
 
   resolvedUnitName = services: key: let
     svc = services.${key} or {};

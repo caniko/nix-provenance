@@ -632,13 +632,33 @@ in
           }
         ];
       };
+      contextualEnrollment = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.enrollmentFile =
+              lib.mkForce (builtins.substring 0 0 "${./checks.nix}" + "/run/agenix/oauth-alice-openai");
+          }
+        ];
+      };
+      traversalEnrollment = oauthEval.extendModules {
+        modules = [
+          {
+            services.provenance.oauth.users.alice.providers.openai.enrollmentFile =
+              lib.mkForce "/run/../nix/store/oauth-alice-openai";
+          }
+        ];
+      };
     in
       assert svc.serviceConfig.User == "alice";
       assert oauthEval.config.systemd.services.provenance-oauth-root-google.serviceConfig.User == "root";
       assert oauthEval.config.systemd.services.provenance-oauth-root-backup.serviceConfig.User == "root";
       assert oauthEval.config.services.provenance.oauth.users.root.providers.google.profile == "drive-file";
-      assert lib.all (entry: entry.assertion || !(lib.hasPrefix "provenance OAuth:" entry.message)) oauthEval.config.assertions;
+      assert lib.all (entry: entry.assertion || !(lib.hasPrefix "provenance OAuth" entry.message)) oauthEval.config.assertions;
       assert lib.any (entry: !entry.assertion && lib.hasSuffix "providers and enrollments must not share IDs." entry.message) collision.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) contextualEnrollment.config.assertions;
+      assert lib.any (entry: !entry.assertion && lib.hasPrefix "provenance OAuth enrollmentFile" entry.message) traversalEnrollment.config.assertions;
+      assert !(builtins.tryEval (builtins.deepSeq contextualEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
+      assert !(builtins.tryEval (builtins.deepSeq traversalEnrollment.config.systemd.services.provenance-oauth-alice-openai.serviceConfig.LoadCredential true)).success;
       assert oauthEval.config.systemd.services.provenance-oauth-alice-google.serviceConfig.LoadCredential == ["enrollment:/run/agenix/oauth-alice-google"];
       assert !(bindings ? root);
       assert bindings.alice.nix-provenance.oauth.accounts.google.configFile == oauthEval.config.services.provenance.oauth.manifests.alice.google;

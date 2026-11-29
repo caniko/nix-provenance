@@ -49,6 +49,18 @@
       ExecStart = "${pkgs.coreutils}/bin/true --version";
       User = "alice";
     };
+    "reset-valid-alice".serviceConfig = {
+      ExecStart = ["" "/bin/good --flag"];
+      User = "alice";
+    };
+    "reset-continuation-alice".serviceConfig = {
+      ExecStart = ["/bin/evil \\" "" "/bin/good"];
+      User = "alice";
+    };
+    "reset-bad-prefix-alice".serviceConfig = {
+      ExecStart = ["!/bin/evil" "" "/bin/good"];
+      User = "alice";
+    };
     "plain-priv-bang".serviceConfig = {
       ExecStart = "!/bin/plain";
       User = "alice";
@@ -347,6 +359,21 @@ in
     unit = "pkg-backed-alice";
     user = "alice";
   };
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "reset-valid-alice";
+    user = "alice";
+  };
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "reset-continuation-alice";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "reset-bad-prefix-alice";
+    user = "alice";
+  });
   assert builtins.hasContext (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/bin/worker --flag");
   assert creds.isLiteralExecEntry (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "/bin/worker --flag");
   assert !(creds.isLiteralExecEntry "!/bin/worker");
@@ -821,6 +848,48 @@ in
     provider = "openai";
     profile = "opencode";
     recoveryRecipients = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "age1example")];
+  });
+  # Host, user, and non-opencode account match Rust Target::validate(); opencode allows labels with spaces.
+  assert (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    account = "Work Account";
+    enrollment = "work";
+    recoveryRecipients = ["age1example"];
+  }).target.account
+  == "Work Account";
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas host";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "chatgpt";
+    account = "Work Account";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    account = "-leading-dash";
+    recoveryRecipients = ["age1example"];
+  });
+  assert fails (oauth.mkEnrollmentManifest {
+    host = "atlas";
+    user = "alice";
+    provider = "openai";
+    profile = "opencode";
+    account = "   ";
+    recoveryRecipients = ["age1example"];
   });
   assert oauthManifest
   == {
