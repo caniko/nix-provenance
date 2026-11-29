@@ -20,18 +20,20 @@
     && builtins.match ".*[[:cntrl:]].*" value == null
     && !(lib.any (char: lib.hasInfix char value) forbiddenPathChars);
 
-  isPublicManifestPath = value: let
-    path = toString value;
-  in
-    path
-    == lib.strings.trim path
-    && lib.hasPrefix "/" path
-    && path != "/"
-    && !lib.hasInfix "//" path
-    && !lib.hasInfix "/../" "${path}/"
-    && !lib.hasInfix "/./" "${path}/"
-    && builtins.match ".*[[:cntrl:]].*" path == null
-    && !(lib.any (char: lib.hasInfix char path) forbiddenPathChars);
+  isPublicManifestPath = value:
+    (lib.isString value || builtins.isPath value || lib.isDerivation value)
+    && (let
+      path = toString value;
+    in
+      path
+      == lib.strings.trim path
+      && lib.hasPrefix "/" path
+      && path != "/"
+      && !lib.hasInfix "//" path
+      && !lib.hasInfix "/../" "${path}/"
+      && !lib.hasInfix "/./" "${path}/"
+      && builtins.match ".*[[:cntrl:]].*" path == null
+      && !(lib.any (char: lib.hasInfix char path) forbiddenPathChars));
 
   isSafeUser = value:
     lib.isString value
@@ -59,12 +61,13 @@
         else acc ++ [entry]
     ) [] (asList value);
 
-  forbiddenExecChars = ["%" "\\" "\"" "'" "*" "?" "[" "]" ";"];
+  forbiddenExecChars = ["%" "$" "\\" "\"" "'" "*" "?" "[" "]" ";"];
 
   # Strict allowlist: an effective ExecStart entry must begin directly with an
   # unquoted literal absolute executable path and contain no quotes, backslashes,
-  # specifiers, globs, command separators `;`, control chars, or leading/trailing
-  # whitespace anywhere in the entry.
+  # specifiers, environment variable substitutions (`$`), globs, command
+  # separators `;`, control chars, or leading/trailing whitespace anywhere in the
+  # entry.
   isLiteralExecEntry = entry:
     lib.isString entry
     && entry == lib.strings.trim entry

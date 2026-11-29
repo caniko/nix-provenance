@@ -21,16 +21,16 @@
     if !lib.isString obj
     then ""
     else let
-      trimmed = lib.strings.trim obj;
+      trimmed = swlib.trimRustWhitespace obj;
       tail = lib.last (lib.splitString ":" trimmed);
     in
-      lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (lib.strings.trim tail));
+      lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace tail));
   isOidcProviderOp = op:
     builtins.isAttrs op && normalizeRegistryObject (op.object or null) == "oidcprovider";
   isEncryptionKeyField = key: let
-    cleaned = lib.removePrefix "/" (lib.strings.trim key);
+    cleaned = lib.removePrefix "/" (swlib.trimRustWhitespace key);
     head = builtins.head (lib.splitString "/" cleaned);
-    norm = lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower head);
+    norm = lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace head));
   in
     norm == "encryptionkey";
   isSafeProviderPayload = payload:
@@ -45,8 +45,11 @@
     if !isOidcProviderOp op
     then true
     else
-      (!(op ? value) || isSafeProviderPayload op.value)
-      && (!(op ? patch) || isSafeProviderPayload op.patch);
+      (op."@type" or null)
+      == "update"
+      && !(op ? patch)
+      && (op ? value)
+      && isSafeProviderPayload op.value;
   postgres = cfg.datastore.postgresql;
   oidcDir = cfg.oidc.directory;
   oidcProv = cfg.oidc.provider;
@@ -839,15 +842,15 @@ in {
         message = "services.stalwart016.oidc.directory and oidc.provider require services.stalwart016.provision.enable = true.";
       }
       {
-        assertion = !oidcDir.enable || (oidcDir.issuerUrl != null && oidcDir.issuerUrl != "");
+        assertion = !oidcDir.enable || (oidcDir.issuerUrl != null && isNonEmptyText oidcDir.issuerUrl);
         message = "services.stalwart016.oidc.directory.enable requires a non-empty issuerUrl.";
       }
       {
-        assertion = !oidcDir.enable || (oidcDir.requireAudience != null && oidcDir.requireAudience != "");
+        assertion = !oidcDir.enable || (oidcDir.requireAudience != null && isNonEmptyText oidcDir.requireAudience);
         message = "services.stalwart016.oidc.directory.enable requires a non-empty requireAudience.";
       }
       {
-        assertion = !oidcDir.enable || (creds.isSafeName oidcDir.id && oidcDir.description != "");
+        assertion = !oidcDir.enable || (creds.isSafeName oidcDir.id && isNonEmptyText oidcDir.description);
         message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
       }
       {

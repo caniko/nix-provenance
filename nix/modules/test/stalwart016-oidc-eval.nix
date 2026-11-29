@@ -121,6 +121,37 @@
       }
     ];
   };
+  nbspAliasProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = builtins.fromJSON ''"\u00a0OidcProvider\u00a0"'';
+        value.encryptionKey = {
+          "@type" = "Value";
+          secret = "inline-secret-must-fail";
+        };
+      }
+    ];
+  };
+  createShapedProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "create";
+        object = "OidcProvider";
+        value.singleton.encryptionKey = {
+          "@type" = "Value";
+          secret = "inline-secret-must-fail";
+        };
+      }
+    ];
+  };
+  whitespaceAudienceDir = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      requireAudience = builtins.fromJSON ''"\u00a0 "'';
+    };
+  };
   partialPatchProviderRegistry = evaluate {
     services.stalwart016.provision.registryConfig = [
       {
@@ -293,15 +324,20 @@ in
   assert failed disabledProviderInvalidKey != [];
   assert failed inlineValueProviderRegistry != [];
   assert failed aliasInlineProviderRegistry != [];
+  assert failed nbspAliasProviderRegistry != [];
+  assert failed createShapedProviderRegistry != [];
   assert failed partialPatchProviderRegistry != [];
   assert failed extraFieldProviderRegistry != [];
   assert fails inlineValueProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails aliasInlineProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails nbspAliasProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails createShapedProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails partialPatchProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails extraFieldProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed validProviderRegistry == [];
   assert failed emptyClaimsDir != [];
   assert failed unicodeWsClaimsDir != [];
+  assert failed whitespaceAudienceDir != [];
   assert failed nullOptionalClaimsDir == [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];

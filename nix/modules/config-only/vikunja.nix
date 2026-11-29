@@ -187,7 +187,7 @@ in {
         # outside `vikunja.service` (e.g. `vikunja user list`).
         environment.VIKUNJA_MAILER_PASSWORD_FILE = creds.credentialDirPath "mailer-password";
         serviceConfig = {
-          LoadCredential = lib.optional (mailerCfg.passwordFile != null) "mailer-password:${mailerCfg.passwordFile}";
+          LoadCredential = lib.optional (mailerCfg.passwordFile != null) (creds.mkLoadCredential "mailer-password" mailerCfg.passwordFile);
           ExecStartPre = [mailerPasswordCheck];
         };
       };

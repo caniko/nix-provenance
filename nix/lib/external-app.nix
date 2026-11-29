@@ -62,19 +62,32 @@
           inherit (app) originLanding;
         });
 
+  invalidPasswordFileUsers = users:
+    builtins.attrNames (lib.filterAttrs (
+        _: u: let
+          cred = u.credential or {};
+        in
+          adapter.isPasswordFromFile cred && !(credentials.isLiteralRuntimePath (cred.passwordFile or null))
+      )
+      users);
+
   mkRauthyApp = name: app: let
     users = app.users or {};
+    badUsers = invalidPasswordFileUsers users;
     accessGroup = app.accessGroup or null;
     groupNames = lib.unique ((lib.optional (accessGroup != null) accessGroup) ++ adapter.rauthyGroupsOf users);
-  in {
-    clients.${name} = mkRauthyClient name app;
-    users = adapter.rauthyUsers {
-      inherit users;
-      loginUrl = app.loginUrl or null;
-      commonGroups = lib.optional (accessGroup != null) accessGroup;
+  in
+    if badUsers != []
+    then throw "externalApp.${name}: passwordFromFile.passwordFile for user(s) [${lib.concatStringsSep ", " badUsers}] must be a literal absolute runtime path string outside the Nix store."
+    else {
+      clients.${name} = mkRauthyClient name app;
+      users = adapter.rauthyUsers {
+        inherit users;
+        loginUrl = app.loginUrl or null;
+        commonGroups = lib.optional (accessGroup != null) accessGroup;
+      };
+      groups = lib.genAttrs groupNames (_: {});
     };
-    groups = lib.genAttrs groupNames (_: {});
-  };
 
   mkRauthyProvision = apps: let
     rauthyApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "rauthy") (validatedEnabledApps apps);
@@ -126,6 +139,7 @@
 
   mkAssertions = apps: let
     active = enabledApps apps;
+    rauthyApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "rauthy") active;
     kanidmApps = lib.filterAttrs (_: a: (a.backend or "rauthy") == "kanidm") active;
   in
     lib.mapAttrsToList (n: a: {
@@ -143,6 +157,11 @@
       message = "services.provenance.externalApps.${n}: redirectUris must be set (the OIDC callback / kanidm originUrl).";
     })
     active
+    ++ lib.mapAttrsToList (n: a: {
+      assertion = invalidPasswordFileUsers (a.users or {}) == [];
+      message = "services.provenance.externalApps.${n}: passwordFromFile.passwordFile must be a literal absolute runtime path string outside the Nix store.";
+    })
+    rauthyApps
     ++ lib.mapAttrsToList (n: a: {
       assertion = !((a.backend or "rauthy") == "kanidm" && (a.confidential or false) && (a.basicSecretFile or null) == null);
       message = "services.provenance.externalApps.${n}: a confidential kanidm client needs basicSecretFile (a runtime path, never a Nix store path).";

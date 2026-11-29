@@ -281,6 +281,7 @@ in
   assert !(creds.isPublicManifestPath "/etc/%d/bad.json");
   assert !(creds.isPublicManifestPath "/etc/manifest*.json");
   assert !(creds.isPublicManifestPath "/etc/\"manifest\".json");
+  assert !(creds.isPublicManifestPath ["/etc/manifest.json"]);
   assert creds.isSafeUser "alice" && !(creds.isSafeUser "Alice") && !(creds.isSafeUser "alice@host");
   assert creds.isSafeName "my-cred_1.0" && !(creds.isSafeName "..") && !(creds.isSafeName "bad/name");
   assert creds.hasService mockServices "worker@";
@@ -297,6 +298,8 @@ in
   assert !(creds.isLiteralExecEntry "/bin/echo %i");
   assert !(creds.isLiteralExecEntry "/bin/echo matches*");
   assert !(creds.isLiteralExecEntry "/bin/echo one\\two");
+  assert !(creds.isLiteralExecEntry "/bin/echo $LANG");
+  assert !(creds.isLiteralExecEntry "/bin/echo \${LANG}");
   assert !(creds.isTemplateOwned {
     services = mockServices;
     template = "template-specifier@";
@@ -526,6 +529,30 @@ in
   assert fails (extApp.mkKanidmClient "bad-path" (kanidmSpec // {basicSecretFile = ./lib-helpers-eval.nix;}));
   assert lib.any (a: !a.assertion && lib.hasInfix "basicSecretFile" a.message) (extApp.mkAssertions {
     bad-store = kanidmSpec // {basicSecretFile = "/nix/store/secret";};
+  });
+  assert fails (extApp.mkRauthyApp "bad-pw-path" (rauthySpec
+    // {
+      users.charlie = {
+        email = "charlie@example.test";
+        credential = adapter.passwordFromFile {passwordFile = ./lib-helpers-eval.nix;};
+      };
+    }));
+  assert fails (extApp.mkRauthyApp "bad-pw-store" (rauthySpec
+    // {
+      users.charlie = {
+        email = "charlie@example.test";
+        credential = adapter.passwordFromFile {passwordFile = "/nix/store/secret-pw";};
+      };
+    }));
+  assert lib.any (a: !a.assertion && lib.hasInfix "passwordFromFile.passwordFile" a.message) (extApp.mkAssertions {
+    bad-pw =
+      rauthySpec
+      // {
+        users.charlie = {
+          email = "charlie@example.test";
+          credential = adapter.passwordFromFile {passwordFile = ./lib-helpers-eval.nix;};
+        };
+      };
   });
   # lib.oauth checks
   assert oauth.isValidEnrollmentId "work-1" && !(oauth.isValidEnrollmentId "Bad_ID");
