@@ -27,34 +27,35 @@
       lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace tail));
   isOidcProviderOp = op:
     builtins.isAttrs op && normalizeRegistryObject (op.object or null) == "oidcprovider";
-  providerSecretFieldOf = key: let
-    cleaned = lib.removePrefix "/" (swlib.trimRustWhitespace key);
-    head = builtins.head (lib.splitString "/" cleaned);
-    norm = lib.replaceStrings ["_" "-"] ["" ""] (lib.toLower (swlib.trimRustWhitespace head));
-  in
-    if norm == "encryptionkey"
-    then "encryptionKey"
-    else if norm == "signaturekey"
-    then "signatureKey"
-    else null;
+  isSafeProviderFieldValue = key: val:
+    if key == "encryptionKey" || key == "signatureKey"
+    then swlib.isValidProviderSecretKey val
+    else if key == "anonymousClientRegistration" || key == "requireClientRegistration"
+    then builtins.isBool val
+    else if
+      builtins.elem key [
+        "authCodeMaxAttempts"
+        "authCodeExpiry"
+        "refreshTokenExpiry"
+        "refreshTokenRenewal"
+        "accessTokenExpiry"
+        "userCodeExpiry"
+        "idTokenExpiry"
+      ]
+    then builtins.isInt val
+    else if key == "signatureAlgorithm"
+    then swlib.isNonEmptyText val
+    else false;
   isSafeProviderPayload = payload:
     builtins.isAttrs payload
-    && lib.all (
-      key: let
-        canonical = providerSecretFieldOf key;
-      in
-        if canonical != null
-        then key == canonical && swlib.isValidProviderSecretKey payload.${key}
-        else true
-    ) (builtins.attrNames payload);
+    && lib.all (key: isSafeProviderFieldValue key payload.${key}) (builtins.attrNames payload);
   isSafeRegistryProviderOp = op:
     if !isOidcProviderOp op
     then true
     else
-      (op."@type" or null)
-      == "update"
-      && !(op ? patch)
-      && (op ? value)
+      builtins.attrNames op
+      == ["@type" "object" "value"]
+      && op."@type" == "update"
       && isSafeProviderPayload op.value;
   postgres = cfg.datastore.postgresql;
   oidcDir = cfg.oidc.directory;

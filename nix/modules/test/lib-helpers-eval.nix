@@ -635,6 +635,19 @@ in
     claimGroups = null;
   };
   assert fails (swlib.oidcDirectory {
+    issuerUrl = "";
+    requireAudience = "stalwart-webui";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = builtins.fromJSON ''"\u00a0 "'';
+    requireAudience = "stalwart-webui";
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    description = "";
+  });
+  assert fails (swlib.oidcDirectory {
     issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
     requireAudience = "";
   });

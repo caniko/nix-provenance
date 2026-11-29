@@ -145,6 +145,18 @@
       }
     ];
   };
+  nestedSingletonUpdateRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object = "OidcProvider";
+        value.singleton.encryptionKey = {
+          "@type" = "Value";
+          secret = "nested-placeholder-must-fail";
+        };
+      }
+    ];
+  };
   whitespaceAudienceDir = evaluate {
     services.stalwart016.oidc.directory = {
       enable = true;
@@ -347,6 +359,7 @@ in
   assert failed aliasInlineProviderRegistry != [];
   assert failed nbspAliasProviderRegistry != [];
   assert failed createShapedProviderRegistry != [];
+  assert failed nestedSingletonUpdateRegistry != [];
   assert failed partialPatchProviderRegistry != [];
   assert failed inlineSignatureKeyRegistry != [];
   assert failed partialSignatureKeyRegistry != [];
@@ -355,6 +368,7 @@ in
   assert fails aliasInlineProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails nbspAliasProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails createShapedProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails nestedSingletonUpdateRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails partialPatchProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails inlineSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails partialSignatureKeyRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;

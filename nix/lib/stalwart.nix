@@ -158,7 +158,11 @@ in {
     claimName ? "name",
     claimGroups ? null,
   }:
-    if !isNonEmptyText requireAudience
+    if !isNonEmptyText issuerUrl
+    then throw "stalwart.oidcDirectory: issuerUrl must be a non-empty string."
+    else if !isNonEmptyText description
+    then throw "stalwart.oidcDirectory: description must be a non-empty string."
+    else if !isNonEmptyText requireAudience
     then throw "stalwart.oidcDirectory: requireAudience must be a non-empty string."
     else if !isNonEmptyText claimUsername
     then throw "stalwart.oidcDirectory: claimUsername must be a non-empty string."
