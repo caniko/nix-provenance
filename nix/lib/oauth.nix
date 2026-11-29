@@ -325,6 +325,13 @@
     then null
     else validateLiteralMetadata field value;
 
+  validateOptionalPort = field: value:
+    if value == null
+    then null
+    else if builtins.isInt value && value >= 1 && value <= 65535
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be null or an integer between 1 and 65535.";
+
   validateT3OriginUrl = schemes: field: value:
     if isSafeT3OriginUrl schemes value
     then value
@@ -377,7 +384,7 @@
                 alias = validateLiteralMetadata "desktop.ssh.alias" peer.desktop.ssh.alias;
                 hostname = validateLiteralMetadata "desktop.ssh.hostname" peer.desktop.ssh.hostname;
                 username = validateOptionalLiteralMetadata "desktop.ssh.username" (peer.desktop.ssh.username or null);
-                port = peer.desktop.ssh.port or null;
+                port = validateOptionalPort "desktop.ssh.port" (peer.desktop.ssh.port or null);
                 credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
           };

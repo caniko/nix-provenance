@@ -1356,6 +1356,51 @@ in
   }));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.ssh = {
+          alias = "atlas";
+          hostname = "atlas.example.ts.net";
+          port = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "22";
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.ssh = {
+          alias = "atlas";
+          hostname = "atlas.example.ts.net";
+          port = 0;
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.ssh = {
+          alias = "atlas";
+          hostname = "atlas.example.ts.net";
+          port = 65536;
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
     baseDir = ./lib-helpers-eval.nix;
   }));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
