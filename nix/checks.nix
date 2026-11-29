@@ -983,6 +983,19 @@ in
           mkdir -p "$TMPDIR/creds"
           printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
           CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          printf 'smtp-secret-value' > "$TMPDIR/creds/mailer-password"
+          CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          printf 'smtp-secret-value\r\n' > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre" 2>"$TMPDIR/crlf.err"; then
+            echo "vikunja: CRLF mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          grep -Fq 'LF-only' "$TMPDIR/crlf.err"
+          printf 'smtp-secret-value\r' > "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: CR mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
           printf '\n' > "$TMPDIR/creds/mailer-password"
           if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
             echo "vikunja: newline-only mailer password unexpectedly succeeded" >&2
@@ -991,6 +1004,11 @@ in
           : > "$TMPDIR/creds/mailer-password"
           if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
             echo "vikunja: empty mailer password unexpectedly succeeded" >&2
+            exit 1
+          fi
+          rm -f "$TMPDIR/creds/mailer-password"
+          if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+            echo "vikunja: missing mailer password unexpectedly succeeded" >&2
             exit 1
           fi
           touch $out

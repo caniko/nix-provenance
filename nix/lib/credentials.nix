@@ -3,6 +3,8 @@
 # Intended for Paradigm 2 owned flakes that bind credentials directly inside
 # their own NixOS modules.
 {lib}: let
+  forbiddenPathChars = [":" "%" "\\" "\"" "'" "*" "?" "[" "]"];
+
   isLiteralRuntimePath = value:
     lib.isString value
     && value == lib.strings.trim value
@@ -16,7 +18,7 @@
     && !lib.hasInfix "/../" "${value}/"
     && !lib.hasInfix "/./" "${value}/"
     && builtins.match ".*[[:cntrl:]].*" value == null
-    && !(lib.any (char: lib.hasInfix char value) [":" "%" "\\"]);
+    && !(lib.any (char: lib.hasInfix char value) forbiddenPathChars);
 
   isPublicManifestPath = value: let
     path = toString value;
@@ -29,7 +31,7 @@
     && !lib.hasInfix "/../" "${path}/"
     && !lib.hasInfix "/./" "${path}/"
     && builtins.match ".*[[:cntrl:]].*" path == null
-    && !(lib.any (char: lib.hasInfix char path) [":" "%" "\\"]);
+    && !(lib.any (char: lib.hasInfix char path) forbiddenPathChars);
 
   isSafeUser = value:
     lib.isString value

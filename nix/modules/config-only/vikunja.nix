@@ -11,7 +11,16 @@
   envFile = "/run/vikunja-oidc/env";
   mailerPasswordCheck = pkgs.writeShellScript "vikunja-check-mailer-password" ''
     set -eu
-    if [ -z "$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$CREDENTIALS_DIRECTORY/mailer-password")" ]; then
+    pw_file="$CREDENTIALS_DIRECTORY/mailer-password"
+    if [ ! -r "$pw_file" ]; then
+      echo "vikunja: mailer password credential is not readable" >&2
+      exit 1
+    fi
+    if [ "$(${pkgs.coreutils}/bin/tr -cd '\r' < "$pw_file" | ${pkgs.coreutils}/bin/wc -c)" -ne 0 ]; then
+      echo "vikunja: mailer password credential contains CR (CRLF); use LF-only line endings" >&2
+      exit 1
+    fi
+    if [ -z "$(${pkgs.coreutils}/bin/tr -d '\n' < "$pw_file")" ]; then
       echo "vikunja: mailer password credential is empty" >&2
       exit 1
     fi

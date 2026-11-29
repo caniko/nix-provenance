@@ -69,6 +69,30 @@
       encryptionKeyFile = "/nix/store/x-oauth-key";
     };
   };
+  globKey = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/key*";
+    };
+  };
+  quotedKey = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/\"key\"";
+    };
+  };
+  disabledProviderWithKey = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = false;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+  };
+  disabledProviderInvalidKey = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = false;
+      encryptionKeyFile = "/run/agenix/key*";
+    };
+  };
   collidingCred = evaluate {
     services.stalwart016 = {
       credentials.internal_oauth_key = "/run/agenix/other";
@@ -157,7 +181,11 @@
   };
 
   plan = configured.config.environment.etc."stalwart016/apply.ndjson".source;
+  disabledProviderPlan = disabledProviderWithKey.config.environment.etc."stalwart016/apply.ndjson".source;
   loadCredentials = configured.config.systemd.services.stalwart.serviceConfig.LoadCredential;
+  execStartPre = configured.config.systemd.services.stalwart.serviceConfig.ExecStartPre;
+  disabledLoadCredentials = disabledProviderWithKey.config.systemd.services.stalwart.serviceConfig.LoadCredential;
+  disabledExecStartPre = disabledProviderWithKey.config.systemd.services.stalwart.serviceConfig.ExecStartPre;
 in
   assert failed configured == [];
   assert failed missingIssuer != [];
@@ -165,6 +193,10 @@ in
   assert failed missingKey != [];
   assert failed paddedKey != [];
   assert failed storeKey != [];
+  assert failed globKey != [];
+  assert failed quotedKey != [];
+  assert failed disabledProviderWithKey == [];
+  assert failed disabledProviderInvalidKey != [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];
   assert failed collidingPgCred != [];
@@ -177,6 +209,11 @@ in
   assert failed continuationEncryptedCred != [];
   assert failed disabledProvision != [];
   assert builtins.elem "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key" loadCredentials;
+  assert builtins.length execStartPre == 2;
+  assert lib.hasSuffix "stalwart016-check-oidc-encryption-key" (builtins.head execStartPre);
+  assert builtins.elem "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key" disabledLoadCredentials;
+  assert builtins.length disabledExecStartPre == 2;
+  assert lib.hasSuffix "stalwart016-check-oidc-encryption-key" (builtins.head disabledExecStartPre);
     pkgs.runCommand "stalwart016-oidc-eval" {nativeBuildInputs = [pkgs.jq];} ''
       # OIDC directory upsert matches expected 0.16 Oidc schema.
       jq -e 'select(.object == "Directory") | .value["kanidm-oidc"] == {
@@ -203,8 +240,49 @@ in
         }
       }' ${plan} > /dev/null
 
+      # Disabling oidc.provider omits the registry update while keeping LoadCredential bound.
+      jq -s -e '[.[] | select(.object == "OidcProvider")] == []' ${disabledProviderPlan} > /dev/null
+
       if grep -Fq '/run/agenix/stalwart-internal-oauth-key' ${plan}; then
         echo "stalwart016: raw runtime oauth key path leaked into apply.ndjson" >&2
+        exit 1
+      fi
+
+      # Preflight check rejects empty, whitespace-only (ASCII and Unicode), invalid UTF-8, and missing credentials.
+      pre=${builtins.head execStartPre}
+      mkdir -p "$TMPDIR/creds"
+      printf 'valid-oauth-encryption-key\n' > "$TMPDIR/creds/internal_oauth_key"
+      CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+      printf 'valid-no-newline' > "$TMPDIR/creds/internal_oauth_key"
+      CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+
+      : > "$TMPDIR/creds/internal_oauth_key"
+      if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+        echo "stalwart016: empty OIDC encryption key unexpectedly passed" >&2
+        exit 1
+      fi
+
+      printf ' \t\r\n' > "$TMPDIR/creds/internal_oauth_key"
+      if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+        echo "stalwart016: ASCII whitespace-only OIDC encryption key unexpectedly passed" >&2
+        exit 1
+      fi
+
+      printf '\xc2\xa0\xe3\x80\x80\n' > "$TMPDIR/creds/internal_oauth_key"
+      if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+        echo "stalwart016: Unicode whitespace-only OIDC encryption key unexpectedly passed" >&2
+        exit 1
+      fi
+
+      printf '\xff\xfe' > "$TMPDIR/creds/internal_oauth_key"
+      if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+        echo "stalwart016: invalid UTF-8 OIDC encryption key unexpectedly passed" >&2
+        exit 1
+      fi
+
+      rm -f "$TMPDIR/creds/internal_oauth_key"
+      if CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"; then
+        echo "stalwart016: missing OIDC encryption key unexpectedly passed" >&2
         exit 1
       fi
       touch "$out"

@@ -232,10 +232,44 @@
     then null
     else "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
 
+  oidcEncryptionKeyCheck = pkgs.writeScript "stalwart016-check-oidc-encryption-key" ''
+    #!${pkgs.python3Minimal}/bin/python3
+    import os
+    import sys
+
+    cred_dir = os.environ.get("CREDENTIALS_DIRECTORY", "")
+    cred_name = ${builtins.toJSON oidcProv.encryptionKeyCredential}
+    if not cred_dir:
+        sys.stderr.write("stalwart016: CREDENTIALS_DIRECTORY is not set\n")
+        sys.exit(1)
+    path = os.path.join(cred_dir, cred_name)
+    # Exact Unicode White_Space set matching Rust str::trim_end() used by
+    # Stalwart's SecretKeyFile::secret().
+    rust_ws = (
+        "\t\n\x0b\x0c\r \x85\xa0\u1680"
+        "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+        "\u2028\u2029\u202f\u205f\u3000"
+    )
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        sys.stderr.write(f"stalwart016: failed to read OIDC encryption key credential '{cred_name}': {exc}\n")
+        sys.exit(1)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        sys.stderr.write(f"stalwart016: OIDC encryption key credential '{cred_name}' is not valid UTF-8\n")
+        sys.exit(1)
+    if text.rstrip(rust_ws) == "":
+        sys.stderr.write(f"stalwart016: OIDC encryption key credential '{cred_name}' is empty or whitespace-only\n")
+        sys.exit(1)
+  '';
+
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
     ++ lib.optional cfg.provision.enable "${cfg.recoveryAdmin.passwordCredential}:${cfg.recoveryAdmin.passwordFile}"
-    ++ lib.optional (oidcProv.enable && oidcProv.encryptionKeyFile != null) "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}"
+    ++ lib.optional (oidcProv.encryptionKeyFile != null) "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}"
     ++ lib.mapAttrsToList (name: path: "${name}:${path}") cfg.credentials;
 in {
   options.services.stalwart016 = {
@@ -384,7 +418,19 @@ in {
         encryptionKeyFile = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Literal absolute runtime path to the internal OAuth encryption key (never a Nix store path), loaded via systemd LoadCredential. Required when oidc.provider.enable is true; rotate by supplying a replacement file rather than setting null so the registry never points at a removed credential.";
+          description = ''
+            Literal absolute runtime path to the internal OAuth encryption key
+            (never a Nix store path), loaded via systemd LoadCredential and
+            validated before recovery and normal startup whenever non-null.
+            Required when oidc.provider.enable is true; stays bound even if
+            oidc.provider.enable is later set to false so Stalwart's persisted
+            OidcProvider.encryptionKey registry reference does not dangle. To
+            remove the binding, first replace or clear the persisted
+            OidcProvider.encryptionKey in Stalwart's registry (via
+            services.stalwart016.provision.registryConfig or stalwart-cli) so
+            it no longer references /run/credentials/stalwart.service/<credential>,
+            then set encryptionKeyFile = null.
+          '';
         };
 
         encryptionKeyCredential = mkOption {
@@ -771,12 +817,17 @@ in {
         message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
       }
       {
-        assertion = !oidcProv.enable || (oidcProv.encryptionKeyFile != null && creds.isLiteralRuntimePath oidcProv.encryptionKeyFile);
-        message = "services.stalwart016.oidc.provider.enable requires encryptionKeyFile as a literal absolute runtime path outside the Nix store.";
+        assertion = !oidcProv.enable || oidcProv.encryptionKeyFile != null;
+        message = "services.stalwart016.oidc.provider.enable requires services.stalwart016.oidc.provider.encryptionKeyFile.";
+      }
+      {
+        assertion = oidcProv.encryptionKeyFile == null || creds.isLiteralRuntimePath oidcProv.encryptionKeyFile;
+        message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
       }
       {
         assertion =
-          !(oidcProv.enable && oidcProv.encryptionKeyFile != null)
+          oidcProv.encryptionKeyFile
+          == null
           || (creds.isSafeName oidcProv.encryptionKeyCredential
             && allKeyValueCredentialsLiteral
             && allImportCredentialsLiteral
@@ -845,7 +896,8 @@ in {
         WorkingDirectory = "/var/lib/stalwart016";
         LoadCredential = loadCredentials;
         ExecStartPre =
-          lib.optional cfg.provision.enable
+          lib.optional (oidcProv.encryptionKeyFile != null) "${oidcEncryptionKeyCheck}"
+          ++ lib.optional cfg.provision.enable
           (let
             pwFlag = "--recovery-password-file %d/${cfg.recoveryAdmin.passwordCredential}";
             healthCheckFlag =

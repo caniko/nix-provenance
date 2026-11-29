@@ -254,10 +254,17 @@ in
     "/run/secret\nother"
     "/run/agenix/token "
     " /run/agenix/token"
+    "/run/agenix/key*"
+    "/run/agenix/key?"
+    "/run/agenix/key[0]"
+    "/run/agenix/\"key\""
+    "/run/agenix/'key'"
   ];
   assert creds.isPublicManifestPath "/nix/store/abc-manifest.json";
   assert creds.isPublicManifestPath manifest;
   assert !(creds.isPublicManifestPath "/etc/%d/bad.json");
+  assert !(creds.isPublicManifestPath "/etc/manifest*.json");
+  assert !(creds.isPublicManifestPath "/etc/\"manifest\".json");
   assert creds.isSafeUser "alice" && !(creds.isSafeUser "Alice") && !(creds.isSafeUser "alice@host");
   assert creds.isSafeName "my-cred_1.0" && !(creds.isSafeName "..") && !(creds.isSafeName "bad/name");
   assert creds.hasService mockServices "worker@";
@@ -356,6 +363,8 @@ in
   assert fails (creds.mkLoadCredential "api" "/nix/store/secret");
   assert fails (creds.mkLoadCredential "api" ./lib-helpers-eval.nix);
   assert fails (creds.mkLoadCredential "api" "/run/agenix/api ");
+  assert fails (creds.mkLoadCredential "api" "/run/agenix/api*");
+  assert fails (creds.mkLoadCredential "api" "/run/agenix/\"api\"");
   assert fails (creds.mkCredentialManifest {
     inherit pkgs;
     name = "bad-val.json";
