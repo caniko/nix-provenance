@@ -16,9 +16,14 @@ in {
   # Override an Immich package derivation to include the matching
   # trusted-local-provision-token patch for its final upstream version.
   patchPackage = immich:
-    immich.overrideAttrs (finalAttrs: prevAttrs: {
+    immich.overrideAttrs (finalAttrs: prevAttrs: let
+      prevPatches =
+        if (prevAttrs.patches or null) == null
+        then []
+        else prevAttrs.patches;
+    in {
       patches =
-        (prevAttrs.patches or [])
+        prevPatches
         ++ [(provisionTokenPatchFor (finalAttrs.version or prevAttrs.version or immich.version))];
     });
 
