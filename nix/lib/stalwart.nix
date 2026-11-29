@@ -30,9 +30,18 @@
         && builtins.match "[A-Za-z_][A-Za-z0-9_]*" key.variableName != null
       )
     );
-  isNonEmptyText = value: lib.isString value && lib.strings.trim value != "";
+  # Exact Unicode White_Space code points matching Rust str::trim().
+  rustWhitespaceChars = builtins.fromJSON ''
+    ["\t","\n","\u000b","\u000c","\r"," ","\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003","\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"]
+  '';
+  stripRustWhitespace = value:
+    lib.replaceStrings rustWhitespaceChars (map (_: "") rustWhitespaceChars) value;
+  isNonEmptyText = value:
+    lib.isString value
+    && builtins.match ".*[[:cntrl:]].*" value == null
+    && stripRustWhitespace value != "";
 in {
-  inherit credentialPath mkBindSecretFile isValidProviderSecretKey;
+  inherit credentialPath mkBindSecretFile isValidProviderSecretKey isNonEmptyText;
 
   mkCredentialSecret = name: mkBindSecretFile (credentialPath name);
 

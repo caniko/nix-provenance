@@ -166,6 +166,17 @@
       requireScopes = [""];
     };
   };
+  unicodeWsClaimsDir = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+      requireAudience = "stalwart-webui";
+      claimUsername = builtins.fromJSON ''"\u000b"'';
+      claimName = builtins.fromJSON ''"\u00a0"'';
+      claimGroups = builtins.fromJSON ''"\u3000"'';
+      requireScopes = [(builtins.fromJSON ''"\u00a0"'')];
+    };
+  };
   nullOptionalClaimsDir = evaluate {
     services.stalwart016.oidc.directory = {
       enable = true;
@@ -262,6 +273,7 @@
     };
   };
 
+  fails = expr: !(builtins.tryEval (builtins.deepSeq expr true)).success;
   plan = configured.config.environment.etc."stalwart016/apply.ndjson".source;
   disabledProviderPlan = disabledProviderWithKey.config.environment.etc."stalwart016/apply.ndjson".source;
   loadCredentials = configured.config.systemd.services.stalwart.serviceConfig.LoadCredential;
@@ -283,8 +295,13 @@ in
   assert failed aliasInlineProviderRegistry != [];
   assert failed partialPatchProviderRegistry != [];
   assert failed extraFieldProviderRegistry != [];
+  assert fails inlineValueProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails aliasInlineProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails partialPatchProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails extraFieldProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert failed validProviderRegistry == [];
   assert failed emptyClaimsDir != [];
+  assert failed unicodeWsClaimsDir != [];
   assert failed nullOptionalClaimsDir == [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];

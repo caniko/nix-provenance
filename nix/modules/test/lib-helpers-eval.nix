@@ -601,6 +601,21 @@ in
     requireAudience = "stalwart-webui";
     requireScopes = ["openid" ""];
   });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    claimUsername = builtins.fromJSON ''"\u000b"'';
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    claimName = builtins.fromJSON ''"\u00a0"'';
+  });
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "stalwart-webui";
+    requireScopes = [(builtins.fromJSON ''"\u00a0\u3000"'')];
+  });
   assert swOidcProv
   == {
     anonymousClientRegistration = false;

@@ -16,7 +16,7 @@
   credentialPath = self.lib.stalwart.credentialPath;
   creds = self.lib.credentials;
   swlib = self.lib.stalwart;
-  isNonEmptyText = value: lib.isString value && lib.strings.trim value != "";
+  isNonEmptyText = swlib.isNonEmptyText;
   normalizeRegistryObject = obj:
     if !lib.isString obj
     then ""
@@ -200,8 +200,11 @@
 
   generatedPlan = listenerOps ++ cfg.provision.registryConfig ++ oidcDirectoryOps ++ oidcProviderOps ++ oauthClientOps;
   generatedPlanFile =
-    pkgs.writeText "stalwart016-apply.ndjson"
-    (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
+    if !(lib.all isSafeRegistryProviderOp cfg.provision.registryConfig)
+    then throw "services.stalwart016.oidc: provision.registryConfig OidcProvider updates must use an exact non-inline encryptionKey reference (File or EnvironmentVariable) and must not partially patch encryptionKey."
+    else
+      pkgs.writeText "stalwart016-apply.ndjson"
+      (lib.concatMapStrings (op: builtins.toJSON op + "\n") generatedPlan);
   migrationApplyFiles = cfg.provision.migrationApplyFiles ++ cfg.provision.applyFiles;
 
   # Runtime (non-store) apply inputs — e.g. a live migrate_v016.py export — must be
