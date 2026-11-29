@@ -14,7 +14,7 @@
   runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
   commandPath = oauthLib.isCommandPath;
   httpOriginUrl = oauthLib.isSafeT3OriginUrl ["http://" "https://"];
-  wsOriginUrl = oauthLib.isSafeT3OriginUrl ["ws://" "wss://"];
+  matchingBearerUrls = oauthLib.isMatchingT3BearerUrls;
 
   accessType = lib.types.enum oauthLib.t3AccessValues;
 
@@ -267,10 +267,10 @@ in {
               peer.desktop
               == null
               || peer.desktop.bearer == null
-              || (httpOriginUrl peer.desktop.bearer.httpBaseUrl && wsOriginUrl peer.desktop.bearer.wsBaseUrl)
+              || matchingBearerUrls peer.desktop.bearer.httpBaseUrl peer.desktop.bearer.wsBaseUrl
           )
           cfg.peers;
-        message = "nix-provenance.t3Enrollment desktop bearer URLs must be safe bare http(s)/ws(s) origin URLs without credentials or Nix string context.";
+        message = "nix-provenance.t3Enrollment desktop bearer URLs must be matching normalized bare http(s)/ws(s) origin URLs ending with '/' without credentials or Nix string context.";
       }
       {
         assertion = lib.all (peer: peer.desktop == null || peer.desktop.bearer != null || peer.desktop.ssh != null) cfg.peers;

@@ -191,6 +191,18 @@
         })
     ];
   });
+  badMismatchedWsUrl = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          desktop =
+            peer.desktop
+            // {
+              bearer = peer.desktop.bearer // {wsBaseUrl = "wss://other.example.ts.net/";};
+            };
+        })
+    ];
+  });
   zeroPort = base ({lib, ...}: {
     services.nix-provenance.t3Enrollment.peers = lib.mkForce [
       (peer
@@ -214,9 +226,10 @@ in
   assert valid ownerEnabled;
   assert !(valid badBase) && !(valid badOwnerT3) && !(valid badOwnerBase) && !(valid badOwnerHost);
   assert !(valid badTrailingBase) && !(valid badTrailingOwner);
-  assert !(valid badCredentialUrl) && !(valid badContextualBearerUrl) && !(valid badContextualEnvId);
+  assert !(valid badCredentialUrl) && !(valid badContextualBearerUrl) && !(valid badContextualEnvId) && !(valid badMismatchedWsUrl);
   assert !(builtins.tryEval (builtins.deepSeq zeroPort.services.nix-provenance.t3Enrollment.peers true)).success;
   assert !(builtins.tryEval (builtins.deepSeq badOwnerHost.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badMismatchedWsUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert !(builtins.tryEval (builtins.deepSeq badCredentialUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert !(builtins.tryEval (builtins.deepSeq badContextualBearerUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert !(builtins.tryEval (builtins.deepSeq badContextualEnvId.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;

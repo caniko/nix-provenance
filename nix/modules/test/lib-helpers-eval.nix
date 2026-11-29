@@ -1333,6 +1333,71 @@ in
       {
         environmentId = "env_atlas";
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.ssh = {
+          alias = "atlas";
+          hostname = "atlas.example.ts.net";
+          username = "bob";
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net/";
+          wsBaseUrl = "wss://other.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net/";
+          wsBaseUrl = "ws://atlas.example.ts.net/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://atlas.example.ts.net";
+          wsBaseUrl = "wss://atlas.example.ts.net";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = ["https://user:secret@atlas.example.ts.net"];
       }
     ];

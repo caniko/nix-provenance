@@ -382,6 +382,17 @@
     then value
     else throw "oauth.mkT3EnrollmentManifest: ${field} must be a bare origin URL (${lib.concatStringsSep "/" schemes}) without credentials, query, fragment, path, whitespace, or Nix string context.";
 
+  expectedT3WsBaseUrl = httpBaseUrl:
+    if lib.hasPrefix "https://" httpBaseUrl
+    then "wss://${lib.removePrefix "https://" httpBaseUrl}"
+    else "ws://${lib.removePrefix "http://" httpBaseUrl}";
+
+  isMatchingT3BearerUrls = httpBaseUrl: wsBaseUrl:
+    isSafeT3OriginUrl ["http://" "https://"] httpBaseUrl
+    && isSafeT3OriginUrl ["ws://" "wss://"] wsBaseUrl
+    && lib.hasSuffix "/" httpBaseUrl
+    && wsBaseUrl == expectedT3WsBaseUrl httpBaseUrl;
+
   mkT3EnrollmentManifest = {
     user,
     baseDir,
@@ -417,18 +428,23 @@
             bearer =
               if (peer.desktop.bearer or null) == null
               then null
-              else {
+              else let
                 httpBaseUrl = validateT3OriginUrl ["http://" "https://"] "desktop.bearer.httpBaseUrl" peer.desktop.bearer.httpBaseUrl;
                 wsBaseUrl = validateT3OriginUrl ["ws://" "wss://"] "desktop.bearer.wsBaseUrl" peer.desktop.bearer.wsBaseUrl;
-                credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
-              };
+              in
+                if !isMatchingT3BearerUrls httpBaseUrl wsBaseUrl
+                then throw "oauth.mkT3EnrollmentManifest: desktop.bearer.httpBaseUrl must end with '/' and desktop.bearer.wsBaseUrl must match its authority and corresponding ws/wss scheme."
+                else {
+                  inherit httpBaseUrl wsBaseUrl;
+                  credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peer.desktop.bearer.credentialFile or null);
+                };
             ssh =
               if (peer.desktop.ssh or null) == null
               then null
               else {
                 alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.alias;
                 hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.hostname;
-                username = validateOptionalField isValidT3SshField "desktop.ssh.username must be null or a 1..255 character literal string without whitespace, control characters, or Nix string context." (peer.desktop.ssh.username or null);
+                username = validateOptionalField (v: isValidT3SshField v && v == user) "desktop.ssh.username must be null or match the manifest user without whitespace, control characters, or Nix string context." (peer.desktop.ssh.username or null);
                 port = validateOptionalPort "desktop.ssh.port" (peer.desktop.ssh.port or null);
                 credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
@@ -454,6 +470,7 @@ in {
     isValidT3User
     isValidT3OwnerHost
     isSafeT3OriginUrl
+    isMatchingT3BearerUrls
     unitName
     stateDirectory
     mkEnrollmentManifest
