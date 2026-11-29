@@ -189,10 +189,15 @@
     lib.unique
   ];
 
-  otherCredentialNames =
-    lib.optional (postgres.passwordFile != null) postgres.passwordCredential
-    ++ lib.optional cfg.provision.enable cfg.recoveryAdmin.passwordCredential
-    ++ builtins.attrNames cfg.credentials;
+  effectiveLoadCredentials = let
+    raw = config.systemd.services.stalwart.serviceConfig.LoadCredential or [];
+  in
+    if builtins.isList raw
+    then raw
+    else [raw];
+
+  oidcEncryptionKeyEntries =
+    builtins.filter (entry: builtins.head (lib.splitString ":" entry) == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
 
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
@@ -733,8 +738,8 @@ in {
         message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
       }
       {
-        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && !(builtins.elem oidcProv.encryptionKeyCredential otherCredentialNames));
-        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with another active Stalwart LoadCredential.";
+        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || (creds.isSafeName oidcProv.encryptionKeyCredential && builtins.length oidcEncryptionKeyEntries == 1);
+        message = "services.stalwart016.oidc.provider.encryptionKeyCredential must be a safe name that does not collide with another LoadCredential entry on stalwart.service.";
       }
     ];
 

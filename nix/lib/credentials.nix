@@ -54,30 +54,29 @@
     services,
     unit,
     user,
-    template ? null,
   }: let
     svc = services.${unit} or {};
     svcCfg = svc.serviceConfig or {};
     hasExplicitUser = (svcCfg ? User) && svcCfg.User != null;
     explicitUser = svcCfg.User;
     instanceMatchesUser = lib.hasSuffix "@${user}" unit;
-    derivedTemplate =
-      if template != null
-      then template
-      else if instanceMatchesUser
+    matchingTemplate =
+      if instanceMatchesUser
       then lib.removeSuffix user unit
       else null;
+    isDropin = (svc.overrideStrategy or null) == "asDropin";
   in
     hasExecStart services unit
     && (
       if hasExplicitUser
       then explicitUser == user || (explicitUser == "%i" && instanceMatchesUser)
       else
-        derivedTemplate
+        isDropin
+        && matchingTemplate
         != null
         && isTemplateOwned {
           inherit services;
-          template = derivedTemplate;
+          template = matchingTemplate;
           expectedUser = "%i";
         }
     );

@@ -21,7 +21,14 @@
         User = "%i";
       };
     };
-    "worker@alice".serviceConfig.ExecStart = "/bin/worker --user alice";
+    "worker@alice" = {
+      overrideStrategy = "asDropin";
+      serviceConfig.ExecStart = "/bin/worker --user alice";
+    };
+    "worker@standalone" = {
+      overrideStrategy = "asDropinIfExists";
+      serviceConfig.ExecStart = "/bin/worker --user standalone";
+    };
     "worker@bob".serviceConfig = {
       ExecStart = "/bin/worker --user bob";
       User = "other";
@@ -242,6 +249,11 @@ in
     services = mockServices;
     unit = "worker@bob";
     user = "bob";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "worker@standalone";
+    user = "standalone";
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;

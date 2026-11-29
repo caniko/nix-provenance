@@ -9,6 +9,13 @@
   mailerCfg = config.services.vikunja.mailer;
   creds = self.lib.credentials;
   envFile = "/run/vikunja-oidc/env";
+  mailerPasswordCheck = pkgs.writeShellScript "vikunja-check-mailer-password" ''
+    set -eu
+    if [ -z "$(${pkgs.coreutils}/bin/tr -d '\r\n' < "$CREDENTIALS_DIRECTORY/mailer-password")" ]; then
+      echo "vikunja: mailer password credential is empty" >&2
+      exit 1
+    fi
+  '';
 in {
   # Vikunja OIDC is config-only: Vikunja self-registers/link users through
   # OIDC, while team membership is managed out-of-band by vikunja-provision.
@@ -169,9 +176,12 @@ in {
           inherit (mailerCfg) username;
         };
 
-      systemd.services.vikunja.serviceConfig.LoadCredential = [
-        "mailer-password:${mailerCfg.passwordFile}"
-      ];
+      systemd.services.vikunja.serviceConfig = {
+        LoadCredential = [
+          "mailer-password:${mailerCfg.passwordFile}"
+        ];
+        ExecStartPre = [mailerPasswordCheck];
+      };
     })
   ];
 }

@@ -27,6 +27,10 @@
             systemd.services = lib.mkOption {
               type = lib.types.attrsOf (lib.types.submodule {
                 options = {
+                  overrideStrategy = lib.mkOption {
+                    type = lib.types.str;
+                    default = "asDropinIfExists";
+                  };
                   serviceConfig = lib.mkOption {
                     type = lib.types.attrsOf lib.types.anything;
                     default = {};
@@ -66,9 +70,18 @@
                     User = "%i";
                   };
                 };
-                "t3-runner@alice".serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/alice"];
-                "t3-runner@bob".serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/bob"];
-                "t3-runner@dana".serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/dana"];
+                "t3-runner@alice" = {
+                  overrideStrategy = lib.mkDefault "asDropin";
+                  serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/alice"];
+                };
+                "t3-runner@bob" = {
+                  overrideStrategy = lib.mkDefault "asDropin";
+                  serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/bob"];
+                };
+                "t3-runner@dana" = {
+                  overrideStrategy = lib.mkDefault "asDropin";
+                  serviceConfig.ExecStart = ["" "/fixture/t3 runner --allow-root /home/dana"];
+                };
                 provenance-oauth-alice-openai.serviceConfig.ExecStart = "/fixture/oauth --config /fixture/manifest.json";
                 provenance-oauth-alice-openai-initialize.serviceConfig.ExecStart = "/fixture/oauth --initialize";
                 t3code.serviceConfig = {
@@ -209,6 +222,10 @@ in
       ExecStart = "/fixture/t3 runner";
       User = "root";
     };
+    nix-provenance.t3code.users.alice.claudeTokenFile = "/run/agenix/alice";
+  };
+  assert invalid {
+    systemd.services."t3-runner@alice".overrideStrategy = "asDropinIfExists";
     nix-provenance.t3code.users.alice.claudeTokenFile = "/run/agenix/alice";
   };
   assert invalid {

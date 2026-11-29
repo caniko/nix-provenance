@@ -965,11 +965,20 @@ in
       assert !(vikunjaEval.config.systemd.services ? vikunja-mailer-env);
       assert !(builtins.elem "/run/vikunja-mailer/env" vikunjaSvc.serviceConfig.EnvironmentFile);
       assert vikunjaSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
+      assert builtins.length vikunjaSvc.serviceConfig.ExecStartPre == 1;
         runCommand "vikunja-module-eval" {} ''
           test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
           grep -Fq 'file: $CREDENTIALS_DIRECTORY/mailer-password' ${configYaml}
           grep -Fq 'username: noreply@example.com' ${configYaml}
           ! grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}
+          pre=${builtins.head vikunjaSvc.serviceConfig.ExecStartPre}
+          mkdir -p "$TMPDIR/creds"
+          printf 'smtp-secret-value\n' > "$TMPDIR/creds/mailer-password"
+          CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          printf '\n' > "$TMPDIR/creds/mailer-password"
+          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
+          : > "$TMPDIR/creds/mailer-password"
+          ! CREDENTIALS_DIRECTORY="$TMPDIR/creds" "$pre"
           touch $out
         '';
 

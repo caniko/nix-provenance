@@ -74,6 +74,13 @@
       encryptionKeyCredential = "pg_password";
     };
   };
+  collidingMergedCred = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+    };
+    systemd.services.stalwart.serviceConfig.LoadCredential = lib.mkAfter ["internal_oauth_key:/run/agenix/unrelated"];
+  };
   disabledProvision = evaluate {
     services.stalwart016 = {
       provision.enable = false;
@@ -94,6 +101,7 @@ in
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];
   assert failed collidingPgCred != [];
+  assert failed collidingMergedCred != [];
   assert failed disabledProvision != [];
   assert builtins.elem "internal_oauth_key:/run/agenix/stalwart-internal-oauth-key" loadCredentials;
     pkgs.runCommand "stalwart016-oidc-eval" {nativeBuildInputs = [pkgs.jq];} ''
