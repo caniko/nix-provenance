@@ -149,10 +149,7 @@
     object = "OidcProvider";
     value = swlib.oidcProvider {
       inherit (oidcProv) anonymousClientRegistration requireClientRegistration;
-      encryptionKey =
-        if oidcProv.encryptionKeyFile != null
-        then swlib.mkCredentialSecret oidcProv.encryptionKeyCredential
-        else null;
+      encryptionKey = swlib.mkCredentialSecret oidcProv.encryptionKeyCredential;
     };
   };
 
@@ -226,7 +223,10 @@
   );
   oidcEncryptionKeyEntries =
     builtins.filter (entry: isLiteralKeyValueCredential entry && credentialIdOf entry == oidcProv.encryptionKeyCredential) effectiveLoadCredentials;
-  expectedOidcEncryptionKeyEntry = "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
+  expectedOidcEncryptionKeyEntry =
+    if oidcProv.encryptionKeyFile == null
+    then null
+    else "${oidcProv.encryptionKeyCredential}:${oidcProv.encryptionKeyFile}";
 
   loadCredentials =
     lib.optional (postgres.passwordFile != null) "${postgres.passwordCredential}:${postgres.passwordFile}"
@@ -328,7 +328,7 @@ in {
           type = types.nullOr types.str;
           default = null;
           example = "stalwart-webui";
-          description = "Expected OIDC audience claim; omitted when null.";
+          description = "Expected OIDC audience claim; required when oidc.directory.enable is true so Stalwart does not silently retain its built-in default audience.";
         };
 
         requireScopes = mkOption {
@@ -380,7 +380,7 @@ in {
         encryptionKeyFile = mkOption {
           type = types.nullOr types.str;
           default = null;
-          description = "Literal absolute runtime path to the internal OAuth encryption key (never a Nix store path), loaded via systemd LoadCredential.";
+          description = "Literal absolute runtime path to the internal OAuth encryption key (never a Nix store path), loaded via systemd LoadCredential. Required when oidc.provider.enable is true; rotate by supplying a replacement file rather than setting null so the registry never points at a removed credential.";
         };
 
         encryptionKeyCredential = mkOption {
@@ -759,12 +759,16 @@ in {
         message = "services.stalwart016.oidc.directory.enable requires a non-empty issuerUrl.";
       }
       {
+        assertion = !oidcDir.enable || (oidcDir.requireAudience != null && oidcDir.requireAudience != "");
+        message = "services.stalwart016.oidc.directory.enable requires a non-empty requireAudience.";
+      }
+      {
         assertion = !oidcDir.enable || (creds.isSafeName oidcDir.id && oidcDir.description != "");
         message = "services.stalwart016.oidc.directory requires a safe id and non-empty description.";
       }
       {
-        assertion = !(oidcProv.enable && oidcProv.encryptionKeyFile != null) || creds.isLiteralRuntimePath oidcProv.encryptionKeyFile;
-        message = "services.stalwart016.oidc.provider.encryptionKeyFile must be a literal absolute runtime path outside the Nix store.";
+        assertion = !oidcProv.enable || (oidcProv.encryptionKeyFile != null && creds.isLiteralRuntimePath oidcProv.encryptionKeyFile);
+        message = "services.stalwart016.oidc.provider.enable requires encryptionKeyFile as a literal absolute runtime path outside the Nix store.";
       }
       {
         assertion =

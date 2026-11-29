@@ -100,9 +100,6 @@
       })
       peers;
   };
-
-  mkT3EnrollmentManifestFile = pkgs: spec:
-    pkgs.writeText "nix-provenance-t3-enrollment.json" (builtins.toJSON (mkT3EnrollmentManifest spec));
 in {
   inherit
     enrollmentIdPattern
@@ -114,6 +111,5 @@ in {
     mkEnrollmentManifest
     mkEnrollmentManifestFile
     mkT3EnrollmentManifest
-    mkT3EnrollmentManifestFile
     ;
 }

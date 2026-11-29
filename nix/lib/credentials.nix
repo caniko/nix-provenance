@@ -5,6 +5,7 @@
 {lib}: let
   isLiteralRuntimePath = value:
     lib.isString value
+    && value == lib.strings.trim value
     && lib.hasPrefix "/" value
     && value != "/"
     && value != "/nix/store"
@@ -20,7 +21,9 @@
   isPublicManifestPath = value: let
     path = toString value;
   in
-    lib.hasPrefix "/" path
+    path
+    == lib.strings.trim path
+    && lib.hasPrefix "/" path
     && path != "/"
     && !lib.hasInfix "//" path
     && !lib.hasInfix "/../" "${path}/"
@@ -60,6 +63,7 @@
   # `@`, or `:` before the path; no control chars or trailing line continuation).
   isLiteralExecEntry = entry:
     lib.isString entry
+    && entry == lib.strings.trim entry
     && builtins.match ".*[[:cntrl:]].*" entry == null
     && !(lib.hasSuffix "\\" entry)
     && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
@@ -95,7 +99,12 @@
     hasLiteralExecStart services unit
     && (explicitUser == user || (explicitUser == "%i" && lib.hasSuffix "@${user}" unit));
 
-  mkLoadCredential = name: path: "${name}:${path}";
+  mkLoadCredential = name: path:
+    if !isSafeName name
+    then throw "credentials.mkLoadCredential: credential name '${toString name}' must be a safe literal identifier."
+    else if !isLiteralRuntimePath path
+    then throw "credentials.mkLoadCredential: path for '${name}' must be a literal absolute runtime string outside the Nix store."
+    else "${name}:${path}";
 
   mkLoadCredentials = bindings:
     lib.mapAttrsToList mkLoadCredential bindings;

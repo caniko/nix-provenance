@@ -65,6 +65,10 @@
       ExecStart = " /bin/plain";
       User = "alice";
     };
+    "plain-trailing-pad".serviceConfig = {
+      ExecStart = "/bin/plain ";
+      User = "alice";
+    };
     "plain-root".serviceConfig.ExecStart = "/bin/plain";
     "percent@bob".serviceConfig = {
       ExecStart = "/bin/percent";
@@ -205,17 +209,6 @@
       }
     ];
   };
-  t3ManifestFile = oauth.mkT3EnrollmentManifestFile pkgs {
-    user = "alice";
-    baseDir = "/var/lib/t3";
-    peers = [
-      {
-        environmentId = "env_atlas";
-        access = "approval-required";
-        urls = ["https://atlas.example.test/"];
-      }
-    ];
-  };
 
   # ---- lib.immich ----------------------------------------------------------
   fakeImmich = version: {
@@ -255,6 +248,8 @@ in
     "/run/token\\other"
     "relative"
     "/run/secret\nother"
+    "/run/agenix/token "
+    " /run/agenix/token"
   ];
   assert creds.isPublicManifestPath "/nix/store/abc-manifest.json";
   assert creds.isPublicManifestPath manifest;
@@ -324,6 +319,11 @@ in
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;
+    unit = "plain-trailing-pad";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
     unit = "plain-root";
     user = "alice";
   });
@@ -333,6 +333,10 @@ in
     user = "alice";
   });
   assert creds.mkLoadCredential "api" "/run/agenix/api" == "api:/run/agenix/api";
+  assert fails (creds.mkLoadCredential "bad/id" "/run/agenix/api");
+  assert fails (creds.mkLoadCredential "api" "/nix/store/secret");
+  assert fails (creds.mkLoadCredential "api" ./lib-helpers-eval.nix);
+  assert fails (creds.mkLoadCredential "api" "/run/agenix/api ");
   assert creds.mkLoadCredentials {
     b = "/run/b";
     a = "/run/a";
@@ -469,6 +473,10 @@ in
     claimName = "name";
     claimGroups = null;
   };
+  assert fails (swlib.oidcDirectory {
+    issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    requireAudience = "";
+  });
   assert swOidcProv
   == {
     anonymousClientRegistration = false;
@@ -481,7 +489,6 @@ in
     pkgs.runCommand "lib-helpers-eval" {nativeBuildInputs = [pkgs.jq pkgs.gnugrep];} ''
       jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null
       jq -e '.version == 1 and .target.enrollment == "work"' ${oauthManifestFile} > /dev/null
-      jq -e '.user == "alice" and .peers[0].environmentId == "env_atlas"' ${t3ManifestFile} > /dev/null
       test -f ${immichLib.provisionTokenPatches.legacy}
       test -f ${immichLib.provisionTokenPatches.esm}
       grep -Fq 'provision-token.command.js' ${immichLib.provisionTokenPatches.esm}

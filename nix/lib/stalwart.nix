@@ -101,38 +101,42 @@ in {
 
   # Emit a Stalwart 0.16 OIDC Directory registry object (`@type = "Oidc"`).
   # `requireScopes` is encoded as a 0.16 SET object (`{ "<scope>" = true; }`).
+  # `requireAudience` is required so Stalwart never silently falls back to its
+  # built-in `"stalwart"` default or retains a stale audience on update.
   oidcDirectory = {
     issuerUrl,
+    requireAudience,
     description ? "OIDC directory",
-    requireAudience ? null,
     requireScopes ? ["openid" "email"],
     claimUsername ? "email",
     claimName ? "name",
     claimGroups ? null,
   }:
-    {
+    if !(lib.isString requireAudience && requireAudience != "")
+    then throw "stalwart.oidcDirectory: requireAudience must be a non-empty string."
+    else {
       "@type" = "Oidc";
       inherit
         description
         issuerUrl
+        requireAudience
         claimUsername
         claimName
         claimGroups
         ;
       requireScopes = toSet requireScopes;
-    }
-    // lib.optionalAttrs (requireAudience != null) {inherit requireAudience;};
+    };
 
-  # Emit a Stalwart 0.16 OidcProvider registry update value.
+  # Emit a Stalwart 0.16 OidcProvider registry update value. `encryptionKey`
+  # is required so an update never drops the credential while leaving the
+  # registry pointing at a removed file.
   oidcProvider = {
-    encryptionKey ? null,
+    encryptionKey,
     anonymousClientRegistration ? false,
     requireClientRegistration ? true,
-  }:
-    {
-      inherit anonymousClientRegistration requireClientRegistration;
-    }
-    // lib.optionalAttrs (encryptionKey != null) {inherit encryptionKey;};
+  }: {
+    inherit anonymousClientRegistration requireClientRegistration encryptionKey;
+  };
 
   # Emit a Domain.dkimManagement block for the registry apply format.
   # When set on a Domain along with dnsManagement=Automatic and

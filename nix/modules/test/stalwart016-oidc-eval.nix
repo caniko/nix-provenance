@@ -43,7 +43,25 @@
     (map (a: a.message) (lib.filter (a: !a.assertion) eval.config.assertions));
 
   missingIssuer = evaluate {
-    services.stalwart016.oidc.directory.enable = true;
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      requireAudience = "stalwart-webui";
+    };
+  };
+  missingAudience = evaluate {
+    services.stalwart016.oidc.directory = {
+      enable = true;
+      issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+    };
+  };
+  missingKey = evaluate {
+    services.stalwart016.oidc.provider.enable = true;
+  };
+  paddedKey = evaluate {
+    services.stalwart016.oidc.provider = {
+      enable = true;
+      encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key ";
+    };
   };
   storeKey = evaluate {
     services.stalwart016.oidc.provider = {
@@ -122,8 +140,12 @@
       oidc.directory = {
         enable = true;
         issuerUrl = "https://auth.example.test/oauth2/openid/stalwart-webui";
+        requireAudience = "stalwart-webui";
       };
-      oidc.provider.enable = true;
+      oidc.provider = {
+        enable = true;
+        encryptionKeyFile = "/run/agenix/stalwart-internal-oauth-key";
+      };
     };
   };
 
@@ -132,6 +154,9 @@
 in
   assert failed configured == [];
   assert failed missingIssuer != [];
+  assert failed missingAudience != [];
+  assert failed missingKey != [];
+  assert failed paddedKey != [];
   assert failed storeKey != [];
   assert failed collidingCred != [];
   assert failed collidingRecoveryCred != [];
