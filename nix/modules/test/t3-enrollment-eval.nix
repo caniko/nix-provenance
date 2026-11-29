@@ -175,6 +175,14 @@
         })
     ];
   });
+  badContextualEnvId = base ({lib, ...}: {
+    services.nix-provenance.t3Enrollment.peers = lib.mkForce [
+      (peer
+        // {
+          environmentId = builtins.substring 0 0 "${./t3-enrollment-eval.nix}" + "env_atlas";
+        })
+    ];
+  });
 in
   assert valid enabled;
   assert valid bracketBase;
@@ -186,9 +194,10 @@ in
   assert valid ownerEnabled;
   assert !(valid badBase) && !(valid badOwnerT3) && !(valid badOwnerBase);
   assert !(valid badTrailingBase) && !(valid badTrailingOwner);
-  assert !(valid badCredentialUrl) && !(valid badContextualBearerUrl);
+  assert !(valid badCredentialUrl) && !(valid badContextualBearerUrl) && !(valid badContextualEnvId);
   assert !(builtins.tryEval (builtins.deepSeq badCredentialUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert !(builtins.tryEval (builtins.deepSeq badContextualBearerUrl.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
+  assert !(builtins.tryEval (builtins.deepSeq badContextualEnvId.services.nix-provenance.t3Enrollment.manifestFile.drvPath true)).success;
   assert builtins.elem enabled.services.nix-provenance.t3Enrollment.package enabled.environment.systemPackages;
   assert enabled.services.nix-provenance.t3Enrollment.manifest.user == "alice";
   assert enabled.services.nix-provenance.t3Enrollment.manifest.baseDir == "/var/lib/t3-enroll";

@@ -255,10 +255,14 @@
     unacked = rauthySpec // {mailServerConfigured = false;};
   };
 
-  # Public test age X25519 recipient (same public fixture as oauth-eval.nix).
+  # Parseable inert public test recipients (valid Bech32 / RFC 8709 wire format;
+  # same X25519 public fixture as oauth-eval.nix; zero private key material).
   testAgeRecipient = "age1luyy6j8g4689rqj2qwlu4znr3zjael48pq8tlgl5fu7l2l8r7qvqdfxaa5";
-  testPluginRecipient = "age1yubikey1q0testrec0p0ent0000000000000000000000000000000000000";
-  testSshRecipient = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockPublicKeyForTestOnly alice@atlas";
+  testAgeRecipientUpper = lib.toUpper testAgeRecipient;
+  testPluginRecipient = "age1yubikey1qqqqqqqqqqqqqqqqqqqqqqqqqqywyyqf";
+  testUnderscorePluginRecipient = "age1review_plugin1qqqqqqqqqqqqqqqqqqqqqqqqqq8s5pn3";
+  testSshKeyOnly = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBERERERERERERERERERERERERERERERERERERERERER";
+  testSshRecipient = "${testSshKeyOnly} alice@atlas";
   repeatChar = n: ch: lib.concatStrings (builtins.genList (_: ch) n);
 
   # ---- lib.oauth -----------------------------------------------------------
@@ -855,11 +859,17 @@ in
     profile = "opencode";
     recoveryRecipients = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + testAgeRecipient)];
   });
-  # Public recovery recipients accept X25519, age plugin, and SSH public keys
-  # while rejecting private-key encodings before serialization.
+  # Eval-time public recipient format guard (runtime Bech32 checksum and SSH
+  # wire-format validation runs in crates/provenance-oauth/src/age_file.rs):
+  # accepts lowercase/uppercase X25519, plugin names with [a-z0-9.+_-], and
+  # SSH public keys, stripping SSH comments before serialization so comment text
+  # cannot carry private material into the Nix store.
   assert oauth.isPublicRecoveryRecipient testAgeRecipient;
+  assert oauth.isPublicRecoveryRecipient testAgeRecipientUpper;
   assert oauth.isPublicRecoveryRecipient testPluginRecipient;
+  assert oauth.isPublicRecoveryRecipient testUnderscorePluginRecipient;
   assert oauth.isPublicRecoveryRecipient testSshRecipient;
+  assert !(oauth.isPublicRecoveryRecipient "ssh-ed25519 A");
   assert !(oauth.isPublicRecoveryRecipient "AGE-SECRET-KEY-1TEST-MARKER");
   assert !(oauth.isPublicRecoveryRecipient "AGE-PLUGIN-YUBIKEY-1TEST-MARKER");
   assert !(oauth.isPublicRecoveryRecipient "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----");
@@ -868,9 +878,21 @@ in
     user = "alice";
     provider = "openai";
     profile = "opencode";
-    recoveryRecipients = [testAgeRecipient testPluginRecipient testSshRecipient];
+    recoveryRecipients = [
+      testAgeRecipient
+      testAgeRecipientUpper
+      testPluginRecipient
+      testUnderscorePluginRecipient
+      "${testSshKeyOnly} AGE-SECRET-KEY-1TEST-MARKER"
+    ];
   }).recoveryRecipients
-  == [testAgeRecipient testPluginRecipient testSshRecipient];
+  == [
+    testAgeRecipient
+    testAgeRecipientUpper
+    testPluginRecipient
+    testUnderscorePluginRecipient
+    testSshKeyOnly
+  ];
   assert fails (oauth.mkEnrollmentManifest {
     host = "atlas";
     user = "alice";
@@ -1285,6 +1307,49 @@ in
           httpBaseUrl = "https://atlas.example.ts.net/";
           wsBaseUrl = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "wss://atlas.example.ts.net/";
           credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "alice";
+    baseDir = "/home/alice/.t3";
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "env_atlas";
+        access = "manual";
+        urls = ["https://atlas.example.ts.net/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "approval-required";
+        owner = {
+          host = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "manual";
+        desktop.ssh = {
+          alias = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
+          hostname = "atlas.example.ts.net";
+          credentialFile = "/run/agenix/t3-ssh";
         };
       }
     ];

@@ -13,6 +13,7 @@
   absolutePath = oauthLib.isAbsolutePath;
   runtimeDirPath = oauthLib.isRuntimeDirectoryPath;
   commandPath = oauthLib.isCommandPath;
+  plainLiteral = oauthLib.isPlainT3Literal;
   httpOriginUrl = oauthLib.isSafeT3OriginUrl ["http://" "https://"];
   wsOriginUrl = oauthLib.isSafeT3OriginUrl ["ws://" "wss://"];
 
@@ -207,8 +208,29 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = builtins.hasAttr cfg.user (config.users.users or {});
-        message = "nix-provenance.t3Enrollment may only enroll an existing Unix user.";
+        assertion = plainLiteral cfg.user && builtins.hasAttr cfg.user (config.users.users or {});
+        message = "nix-provenance.t3Enrollment may only enroll an existing literal Unix user.";
+      }
+      {
+        assertion =
+          lib.all (
+            peer:
+              (peer.environmentId == null || plainLiteral peer.environmentId)
+              && plainLiteral peer.access
+              && (peer.owner == null || plainLiteral peer.owner.host)
+              && (
+                peer.desktop
+                == null
+                || peer.desktop.ssh == null
+                || (
+                  plainLiteral peer.desktop.ssh.alias
+                  && plainLiteral peer.desktop.ssh.hostname
+                  && (peer.desktop.ssh.username == null || plainLiteral peer.desktop.ssh.username)
+                )
+              )
+          )
+          cfg.peers;
+        message = "nix-provenance.t3Enrollment peer metadata (environmentId, access, owner.host, desktop.ssh fields) must be literal strings without control characters or Nix string context.";
       }
       {
         assertion = runtimeDirPath cfg.baseDir;

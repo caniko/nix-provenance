@@ -131,9 +131,12 @@
     then isValidOpencodeLabel account
     else isTargetIdentifier account;
 
-  # Match public recipients accepted by crates/provenance-oauth/src/age_file.rs:
-  # - age X25519 public key: age1<58 lowercase bech32 chars>
-  # - age plugin public recipient: age1<plugin>1<bech32> (never AGE-PLUGIN-* identities)
+  # Eval-time format guard for public recipients accepted by
+  # crates/provenance-oauth/src/age_file.rs (full Bech32 checksum and SSH
+  # wire-format verification runs at runtime in provenance-oauth):
+  # - age X25519 public key: age1<58 lowercase bech32> or AGE1<58 uppercase bech32>
+  # - age plugin public recipient: age1<plugin>1<bech32> or AGE1<PLUGIN>1<BECH32>
+  #   (plugin names allow [a-z0-9.+_-] matching age-core; never AGE-PLUGIN-* identities)
   # - SSH public key: ssh-ed25519 or ssh-rsa <base64> [comment] (never PEM private keys)
   # Rejects private keys (AGE-SECRET-KEY-*, AGE-PLUGIN-*, PEM blocks), control
   # characters, surrounding whitespace, and Nix string context.
@@ -145,9 +148,20 @@
     && (
       builtins.match "age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}" value
       != null
-      || builtins.match "age1[a-z0-9][a-z0-9-]*1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{6,}" value != null
-      || builtins.match "(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]+=*( .+)?" value != null
+      || builtins.match "AGE1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58}" value != null
+      || builtins.match "age1[a-z0-9.+_-]+1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{6,}" value != null
+      || builtins.match "AGE1[A-Z0-9.+_-]+1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{6,}" value != null
+      || builtins.match "(ssh-ed25519|ssh-rsa) [A-Za-z0-9+/]{32,}={0,2}( .+)?" value != null
     );
+
+  # Strip trailing SSH comments before serialization so arbitrary comment text
+  # cannot carry private material into the Nix store.
+  normalizePublicRecoveryRecipient = value:
+    if lib.hasPrefix "ssh-ed25519 " value || lib.hasPrefix "ssh-rsa " value
+    then let
+      parts = lib.splitString " " value;
+    in "${builtins.elemAt parts 0} ${builtins.elemAt parts 1}"
+    else value;
 
   mkEnrollmentManifest = {
     host,
@@ -190,7 +204,7 @@
         }
         // lib.optionalAttrs (enrollment != null) {inherit enrollment;};
       stateDirectory = resolvedStateDirectory;
-      inherit recoveryRecipients;
+      recoveryRecipients = map normalizePublicRecoveryRecipient recoveryRecipients;
     };
 
   mkEnrollmentManifestFile = pkgs: spec: let
@@ -295,6 +309,22 @@
     in
       scheme != null && isValidOriginAuthority authority);
 
+  isPlainT3Literal = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && value != ""
+    && hasNoControlChars value;
+
+  validateLiteralMetadata = field: value:
+    if isPlainT3Literal value
+    then value
+    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a non-empty literal string without control characters or Nix string context.";
+
+  validateOptionalLiteralMetadata = field: value:
+    if value == null
+    then null
+    else validateLiteralMetadata field value;
+
   validateT3OriginUrl = schemes: field: value:
     if isSafeT3OriginUrl schemes value
     then value
@@ -307,7 +337,7 @@
     desktop ? null,
     peers ? [],
   }: {
-    inherit user;
+    user = validateLiteralMetadata "user" user;
     baseDir = validateRuntimeDirectory "baseDir" baseDir;
     t3 = validateCommandPath "t3" t3;
     desktop =
@@ -316,15 +346,15 @@
       else validateCommandPath "desktop" desktop;
     peers =
       map (peer: {
-        environmentId = peer.environmentId or null;
-        inherit (peer) access;
+        environmentId = validateOptionalLiteralMetadata "peer.environmentId" (peer.environmentId or null);
+        access = validateLiteralMetadata "peer.access" peer.access;
         urls = map (validateT3OriginUrl ["http://" "https://"] "peer.urls") (peer.urls or []);
         pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
         owner =
           if (peer.owner or null) == null
           then null
           else {
-            inherit (peer.owner) host;
+            host = validateLiteralMetadata "owner.host" peer.owner.host;
             t3 = validateAbsoluteCommandPath "owner.t3" peer.owner.t3;
             baseDir = validateRuntimeDirectory "owner.baseDir" peer.owner.baseDir;
           };
@@ -344,8 +374,9 @@
               if (peer.desktop.ssh or null) == null
               then null
               else {
-                inherit (peer.desktop.ssh) alias hostname;
-                username = peer.desktop.ssh.username or null;
+                alias = validateLiteralMetadata "desktop.ssh.alias" peer.desktop.ssh.alias;
+                hostname = validateLiteralMetadata "desktop.ssh.hostname" peer.desktop.ssh.hostname;
+                username = validateOptionalLiteralMetadata "desktop.ssh.username" (peer.desktop.ssh.username or null);
                 port = peer.desktop.ssh.port or null;
                 credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
@@ -364,6 +395,7 @@ in {
     isRuntimeDirectoryPath
     isT3PrivateFilePath
     isCommandPath
+    isPlainT3Literal
     isSafeT3OriginUrl
     unitName
     stateDirectory
