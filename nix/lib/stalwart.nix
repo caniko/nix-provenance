@@ -7,6 +7,13 @@
     "@type" = "File";
     inherit filePath;
   };
+  isValidSecretKey = key:
+    builtins.isAttrs key
+    && (
+      ((key."@type" or null) == "File" && lib.isString (key.filePath or null) && key.filePath != "")
+      || ((key."@type" or null) == "EnvironmentVariable" && lib.isString (key.variableName or null) && key.variableName != "")
+      || ((key."@type" or null) == "Value" && lib.isString (key.secret or null) && key.secret != "")
+    );
 in {
   inherit credentialPath mkBindSecretFile;
 
@@ -128,15 +135,16 @@ in {
     };
 
   # Emit a Stalwart 0.16 OidcProvider registry update value. `encryptionKey`
-  # must be a non-null Stalwart SecretKey object (e.g. from mkCredentialSecret
-  # or mkBindSecretFile) so an update never emits null or drops the key.
+  # must be a valid Stalwart SecretKey object (File with filePath,
+  # EnvironmentVariable with variableName, or Value with secret) so an update
+  # never emits null or a malformed object.
   oidcProvider = {
     encryptionKey,
     anonymousClientRegistration ? false,
     requireClientRegistration ? true,
   }:
-    if !(builtins.isAttrs encryptionKey && lib.isString (encryptionKey."@type" or null) && encryptionKey."@type" != "")
-    then throw "stalwart.oidcProvider: encryptionKey must be a non-null Stalwart SecretKey object (with @type)."
+    if !isValidSecretKey encryptionKey
+    then throw "stalwart.oidcProvider: encryptionKey must be a valid Stalwart SecretKey object (File/filePath, EnvironmentVariable/variableName, or Value/secret)."
     else {
       inherit anonymousClientRegistration requireClientRegistration encryptionKey;
     };

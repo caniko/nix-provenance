@@ -91,7 +91,7 @@ in {
     passwordFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Literal absolute runtime path to the SMTP password file (never a Nix store path), loaded via systemd LoadCredential on vikunja.service and read directly by Vikunja via mailer.password.file.";
+      description = "Literal absolute runtime path to the SMTP password file (never a Nix store path), loaded via systemd LoadCredential on vikunja.service and passed by path via VIKUNJA_MAILER_PASSWORD_FILE=%d/mailer-password.";
     };
   };
 
@@ -168,19 +168,19 @@ in {
         }
       ];
 
-      services.vikunja.settings.mailer =
-        {
-          password.file = "$CREDENTIALS_DIRECTORY/mailer-password";
-        }
-        // lib.optionalAttrs (mailerCfg.username != null) {
-          inherit (mailerCfg) username;
-        };
+      services.vikunja.settings.mailer = lib.mkIf (mailerCfg.username != null) {
+        inherit (mailerCfg) username;
+      };
 
-      systemd.services.vikunja.serviceConfig = {
-        LoadCredential = [
-          "mailer-password:${mailerCfg.passwordFile}"
-        ];
-        ExecStartPre = [mailerPasswordCheck];
+      systemd.services.vikunja = {
+        # Pass only the credential path (never the secret) to the unit so
+        # `/etc/vikunja/config.yaml` remains usable by local CLI commands
+        # outside `vikunja.service` (e.g. `vikunja user list`).
+        environment.VIKUNJA_MAILER_PASSWORD_FILE = creds.credentialDirPath "mailer-password";
+        serviceConfig = {
+          LoadCredential = lib.optional (mailerCfg.passwordFile != null) "mailer-password:${mailerCfg.passwordFile}";
+          ExecStartPre = [mailerPasswordCheck];
+        };
       };
     })
   ];

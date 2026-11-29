@@ -199,11 +199,15 @@
   credentialIdOf = entry: builtins.head (lib.splitString ":" entry);
   isLiteralKeyValueCredential = entry:
     lib.isString entry
+    && entry == lib.strings.trim entry
+    && !(lib.hasSuffix "\\" entry)
     && builtins.match ".*[[:cntrl:]].*" entry == null
     && lib.hasInfix ":" entry
     && creds.isSafeName (credentialIdOf entry);
   isLiteralImportCredential = entry:
     lib.isString entry
+    && entry == lib.strings.trim entry
+    && !(lib.hasSuffix "\\" entry)
     && builtins.match ".*[[:cntrl:]].*" entry == null
     && creds.isSafeName entry;
 

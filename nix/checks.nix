@@ -964,12 +964,17 @@ in
       assert failed badUsername.config != [];
       assert !(vikunjaEval.config.systemd.services ? vikunja-mailer-env);
       assert !(builtins.elem "/run/vikunja-mailer/env" vikunjaSvc.serviceConfig.EnvironmentFile);
+      assert vikunjaSvc.environment.VIKUNJA_MAILER_PASSWORD_FILE == "%d/mailer-password";
       assert vikunjaSvc.serviceConfig.LoadCredential == ["mailer-password:/run/agenix/vikunja-smtp-password"];
+      assert missingPassword.config.systemd.services.vikunja.serviceConfig.LoadCredential == [];
       assert builtins.length vikunjaSvc.serviceConfig.ExecStartPre == 1;
         runCommand "vikunja-module-eval" {} ''
           test -n ${lib.escapeShellArg (builtins.toJSON oidcSvc.serviceConfig)}
-          grep -Fq 'file: $CREDENTIALS_DIRECTORY/mailer-password' ${configYaml}
           grep -Fq 'username: noreply@example.com' ${configYaml}
+          if grep -Fq 'CREDENTIALS_DIRECTORY' ${configYaml}; then
+            echo "vikunja: service-only CREDENTIALS_DIRECTORY leaked into shared config.yaml" >&2
+            exit 1
+          fi
           if grep -Fq '/run/agenix/vikunja-smtp-password' ${configYaml}; then
             echo "vikunja: raw runtime password path leaked into config.yaml" >&2
             exit 1

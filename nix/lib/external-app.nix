@@ -4,6 +4,7 @@
 {
   lib,
   adapter,
+  credentials,
 }: let
   defaultScopes = ["openid" "profile" "email" "groups"];
   validBackends = ["rauthy" "kanidm"];
@@ -43,18 +44,23 @@
 
   # kanidm originLanding is a required string upstream; only forward it when the
   # consumer set it, otherwise let lib.adapter default it to the first redirect.
-  mkKanidmClient = name: app:
-    adapter.kanidmOAuth2System ({
-        displayName = app.displayName or name;
-        originUrl = app.redirectUris or [];
-        group = kanidmGroupOf name app;
-        public = !(app.confidential or false);
-        basicSecretFile = app.basicSecretFile or null;
-        scopes = app.scopes or defaultScopes;
-      }
-      // lib.optionalAttrs ((app.originLanding or null) != null) {
-        inherit (app) originLanding;
-      });
+  mkKanidmClient = name: app: let
+    basicSecretFile = app.basicSecretFile or null;
+  in
+    if basicSecretFile != null && !credentials.isLiteralRuntimePath basicSecretFile
+    then throw "externalApp.${name}: basicSecretFile must be a literal absolute runtime path string outside the Nix store."
+    else
+      adapter.kanidmOAuth2System ({
+          displayName = app.displayName or name;
+          originUrl = app.redirectUris or [];
+          group = kanidmGroupOf name app;
+          public = !(app.confidential or false);
+          inherit basicSecretFile;
+          scopes = app.scopes or defaultScopes;
+        }
+        // lib.optionalAttrs ((app.originLanding or null) != null) {
+          inherit (app) originLanding;
+        });
 
   mkRauthyApp = name: app: let
     users = app.users or {};
@@ -140,6 +146,11 @@
     ++ lib.mapAttrsToList (n: a: {
       assertion = !((a.backend or "rauthy") == "kanidm" && (a.confidential or false) && (a.basicSecretFile or null) == null);
       message = "services.provenance.externalApps.${n}: a confidential kanidm client needs basicSecretFile (a runtime path, never a Nix store path).";
+    })
+    kanidmApps
+    ++ lib.mapAttrsToList (n: a: {
+      assertion = (a.basicSecretFile or null) == null || credentials.isLiteralRuntimePath a.basicSecretFile;
+      message = "services.provenance.externalApps.${n}: basicSecretFile must be a literal absolute runtime path string outside the Nix store.";
     })
     kanidmApps;
 

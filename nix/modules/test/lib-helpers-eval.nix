@@ -69,6 +69,10 @@
       ExecStart = "/bin/plain ";
       User = "alice";
     };
+    "plain-semicolon".serviceConfig = {
+      ExecStart = "/bin/true ; !/bin/sh";
+      User = "alice";
+    };
     "plain-root".serviceConfig.ExecStart = "/bin/plain";
     "percent@bob".serviceConfig = {
       ExecStart = "/bin/percent";
@@ -324,6 +328,21 @@ in
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;
+    unit = "plain-semicolon";
+    user = "alice";
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "plain-root";
+    user = null;
+  });
+  assert !(creds.isTemplateOwned {
+    services = mockServices;
+    template = "plain-root";
+    expectedUser = null;
+  });
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
     unit = "plain-root";
     user = "alice";
   });
@@ -337,6 +356,33 @@ in
   assert fails (creds.mkLoadCredential "api" "/nix/store/secret");
   assert fails (creds.mkLoadCredential "api" ./lib-helpers-eval.nix);
   assert fails (creds.mkLoadCredential "api" "/run/agenix/api ");
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-val.json";
+    credentials.github = "/run/agenix/github-token";
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-path.json";
+    credentials.github = ./lib-helpers-eval.nix;
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-extra.json";
+    credentials.github = "forge-github";
+    extra.credentials = {};
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "bad-schema.json";
+    credentials.github = "forge-github";
+    extra.schemaVersion = 99;
+  });
+  assert fails (creds.mkCredentialManifest {
+    inherit pkgs;
+    name = "../escape.json";
+    credentials.github = "forge-github";
+  });
   assert creds.mkLoadCredentials {
     b = "/run/b";
     a = "/run/a";
@@ -423,6 +469,11 @@ in
       redirectUris = ["https://typo.example.test/cb"];
     };
   });
+  assert fails (extApp.mkKanidmClient "bad-store" (kanidmSpec // {basicSecretFile = "/nix/store/secret";}));
+  assert fails (extApp.mkKanidmClient "bad-path" (kanidmSpec // {basicSecretFile = ./lib-helpers-eval.nix;}));
+  assert lib.any (a: !a.assertion && lib.hasInfix "basicSecretFile" a.message) (extApp.mkAssertions {
+    bad-store = kanidmSpec // {basicSecretFile = "/nix/store/secret";};
+  });
   # lib.oauth checks
   assert oauth.isValidEnrollmentId "work-1" && !(oauth.isValidEnrollmentId "Bad_ID");
   assert oauth.isValidProviderProfile "openai" "opencode" && oauth.isValidProviderProfile "google" "antigravity";
@@ -488,6 +539,22 @@ in
   };
   assert fails (swlib.oidcProvider {encryptionKey = null;});
   assert fails (swlib.oidcProvider {encryptionKey = {};});
+  assert fails (swlib.oidcProvider {encryptionKey = {"@type" = "Bogus";};});
+  assert fails (swlib.oidcProvider {encryptionKey = {"@type" = "File";};});
+  assert fails (swlib.oidcProvider {
+    encryptionKey = {
+      "@type" = "File";
+      filePath = "";
+    };
+  });
+  assert (swlib.oidcProvider {
+    encryptionKey = swlib.mkBindSecretEnv "OAUTH_KEY";
+  }).encryptionKey
+  == {
+    "@type" = "EnvironmentVariable";
+    variableName = "OAUTH_KEY";
+  };
+  assert !(lib.hasInfix "/bin/printf" (ntfyLib.tokenGenerator {inherit pkgs;}));
     pkgs.runCommand "lib-helpers-eval" {nativeBuildInputs = [pkgs.jq pkgs.gnugrep];} ''
       jq -e '.schemaVersion == 1 and .credentials.github == "forge-github"' ${manifest} > /dev/null
       jq -e '.version == 1 and .target.enrollment == "work"' ${oauthManifestFile} > /dev/null

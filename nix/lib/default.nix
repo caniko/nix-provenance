@@ -16,7 +16,7 @@
   caddy = import ./caddy.nix {inherit lib;};
   ntfy = import ./ntfy.nix {inherit lib;};
   credentials = import ./credentials.nix {inherit lib;};
-  externalApp = import ./external-app.nix {inherit lib adapter;};
+  externalApp = import ./external-app.nix {inherit lib adapter credentials;};
   oauth = import ./oauth.nix {inherit lib;};
   mkTokenContract = import ./token-contract.nix {inherit lib credentials;};
 in {

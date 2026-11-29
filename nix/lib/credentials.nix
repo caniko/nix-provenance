@@ -58,14 +58,16 @@
     ) [] (asList value);
 
   # Strict allowlist: an effective ExecStart entry must begin directly with an
-  # unquoted literal absolute executable path (no leading whitespace, quotes,
-  # backslashes, specifiers, or systemd prefix modifiers such as `!`, `+`, `-`,
-  # `@`, or `:` before the path; no control chars or trailing line continuation).
+  # unquoted literal absolute executable path (no leading/trailing whitespace,
+  # quotes, backslashes, specifiers, systemd command separators `;`, or prefix
+  # modifiers such as `!`, `+`, `-`, `@`, or `:` before the path; no control
+  # chars or trailing line continuation).
   isLiteralExecEntry = entry:
     lib.isString entry
     && entry == lib.strings.trim entry
     && builtins.match ".*[[:cntrl:]].*" entry == null
     && !(lib.hasSuffix "\\" entry)
+    && !(lib.hasInfix ";" entry)
     && builtins.match "/[A-Za-z0-9._+/@-]+([[:space:]].*)?" entry != null;
 
   hasExecStart = services: name:
@@ -81,13 +83,16 @@
     template,
     expectedUser ? "%i",
   }:
-    hasLiteralExecStart services template
+    lib.isString expectedUser
+    && expectedUser != ""
+    && hasLiteralExecStart services template
     && ((services.${template} or {}).serviceConfig.User or null) == expectedUser;
 
   # Verify that `unit` defines a strict literal unquoted ExecStart path and
   # explicitly pins `User` to `user` (or `%i` when the unit name carries
   # `@<user>`). Non-literal systemd ExecStart syntax (quotes, prefixes,
-  # specifiers) and template-inherited ownership are intentionally refused.
+  # specifiers, command separators) and template-inherited ownership are
+  # intentionally refused.
   isInstanceOwned = {
     services,
     unit,
@@ -96,7 +101,8 @@
     svcCfg = (services.${unit} or {}).serviceConfig or {};
     explicitUser = svcCfg.User or null;
   in
-    hasLiteralExecStart services unit
+    isSafeUser user
+    && hasLiteralExecStart services unit
     && (explicitUser == user || (explicitUser == "%i" && lib.hasSuffix "@${user}" unit));
 
   mkLoadCredential = name: path:
@@ -168,7 +174,9 @@
     ];
 
   # Public JSON manifest mapping logical keys to systemd credential basenames.
-  # Callers must pass only credential names (never runtime secret paths or values).
+  # Validates that `name`, keys, and values are safe literal identifiers (never
+  # runtime secret paths or Nix path literals) and prevents `extra` from
+  # overriding reserved `schemaVersion` or `credentials` fields.
   mkCredentialManifest = {
     pkgs,
     name,
@@ -176,7 +184,15 @@
     schemaVersion ? 1,
     extra ? {},
   }:
-    pkgs.writeText name (builtins.toJSON ({inherit schemaVersion credentials;} // extra));
+    if !isSafeName name
+    then throw "credentials.mkCredentialManifest: manifest name '${toString name}' must be a safe literal filename."
+    else if !(builtins.isInt schemaVersion && schemaVersion >= 1)
+    then throw "credentials.mkCredentialManifest: schemaVersion must be a positive integer."
+    else if !(builtins.isAttrs credentials && lib.all isSafeName (builtins.attrNames credentials) && lib.all isSafeName (builtins.attrValues credentials))
+    then throw "credentials.mkCredentialManifest: credentials must map safe names to literal safe credential basenames (never paths or secrets)."
+    else if !(builtins.isAttrs extra && !(extra ? schemaVersion) && !(extra ? credentials))
+    then throw "credentials.mkCredentialManifest: extra must be an attrset that does not override reserved schemaVersion or credentials fields."
+    else pkgs.writeText name (builtins.toJSON (extra // {inherit schemaVersion credentials;}));
 in {
   inherit
     isLiteralRuntimePath
