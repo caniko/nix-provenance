@@ -1414,6 +1414,236 @@ in
       }
     ];
   }));
+  # Intentionally omitted environmentId remains valid for an owner-backed peer,
+  # while misspelled/unknown nested fields must fail loudly rather than dropping.
+  assert (builtins.head
+    (oauth.mkT3EnrollmentManifest {
+      user = "alice";
+      baseDir = "/home/alice/.t3";
+      peers = [
+        {
+          access = "read-only";
+          urls = ["https://peer.example"];
+          owner = {
+            host = "peer";
+            t3 = "/run/current-system/sw/bin/t3";
+            baseDir = "/var/lib/t3";
+          };
+        }
+      ];
+    }).peers).environmentId
+  == null;
+  assert fails ((builtins.head
+    (oauth.mkT3EnrollmentManifest {
+      user = "alice";
+      baseDir = "/home/alice/.t3";
+      peers = [
+        {
+          environmentID = "expected";
+          access = "read-only";
+          urls = ["https://peer.example"];
+          owner = {
+            host = "peer";
+            t3 = "/run/current-system/sw/bin/t3";
+            baseDir = "/var/lib/t3";
+          };
+        }
+      ];
+    }).peers).environmentId);
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = ["not-a-peer-attrset"];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        access = "read-only";
+        urls = ["https://peer.example"];
+        owner = {
+          host = "peer";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3";
+          extraField = true;
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        access = "read-only";
+        urls = ["https://peer.example"];
+        owner = {
+          host = "peer";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3";
+        };
+        desktop = {
+          bearer = {
+            httpBaseUrl = "https://peer.example/";
+            wsBaseUrl = "wss://peer.example/";
+          };
+          unknownRoute = {};
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        access = "read-only";
+        urls = ["https://peer.example"];
+        owner = {
+          host = "peer";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3";
+        };
+        desktop = {
+          bearer = {
+            httpBaseUrl = "https://peer.example/";
+            wsBaseUrl = "wss://peer.example/";
+            tokenFile = "/run/agenix/t3-bearer";
+          };
+        };
+      }
+    ];
+  }));
+  assert fails ((builtins.head
+    (oauth.mkT3EnrollmentManifest {
+      user = "alice";
+      baseDir = "/home/alice/.t3";
+      desktop = "/run/current-system/sw/bin/t3-code";
+      peers = [
+        {
+          access = "read-only";
+          urls = ["https://peer.example"];
+          owner = {
+            host = "peer";
+            t3 = "/run/current-system/sw/bin/t3";
+            baseDir = "/var/lib/t3";
+          };
+          desktop = {
+            bearer = {
+              httpBaseUrl = "https://peer.example/";
+              wsBaseUrl = "wss://peer.example/";
+            };
+            ssh = {
+              alias = "peer";
+              hostname = "peer.example";
+              user = "alice";
+            };
+          };
+        }
+      ];
+    }).peers).environmentId);
+  # >8 URLs, empty desktop {}, and manual-vs-owner desktop credentialFile bounds.
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_many";
+        access = "approval-required";
+        urls = map (i: "https://peer-${toString i}.example/") (builtins.genList (i: i + 1) 9);
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        environmentId = "env_empty_desktop";
+        access = "approval-required";
+        urls = ["https://peer.example/"];
+        desktop = {};
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        environmentId = "env_manual_bearer_missing_cred";
+        access = "approval-required";
+        urls = ["https://peer.example/"];
+        desktop.bearer = {
+          httpBaseUrl = "https://peer.example/";
+          wsBaseUrl = "wss://peer.example/";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        environmentId = "env_manual_ssh_missing_cred";
+        access = "approval-required";
+        urls = ["https://peer.example/"];
+        desktop.ssh = {
+          alias = "peer";
+          hostname = "peer.example";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        access = "approval-required";
+        urls = ["https://peer.example/"];
+        owner = {
+          host = "peer";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3";
+        };
+        desktop.bearer = {
+          httpBaseUrl = "https://peer.example/";
+          wsBaseUrl = "wss://peer.example/";
+          credentialFile = "/run/agenix/t3-bearer";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    desktop = "/run/current-system/sw/bin/t3-code";
+    peers = [
+      {
+        access = "approval-required";
+        urls = ["https://peer.example/"];
+        owner = {
+          host = "peer";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3";
+        };
+        desktop.ssh = {
+          alias = "peer";
+          hostname = "peer.example";
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
