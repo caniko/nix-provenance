@@ -309,21 +309,66 @@
     in
       scheme != null && isValidOriginAuthority authority);
 
-  isPlainT3Literal = value:
+  # Match crates/provenance-t3-enroll/src/lib.rs Access enum and field validators.
+  t3AccessValues = [
+    "read-only"
+    "approval-required"
+    "auto-accept-edits"
+    "auto"
+    "full-access"
+  ];
+
+  isValidT3Access = value:
     lib.isString value
     && !(builtins.hasContext value)
-    && value != ""
-    && hasNoControlChars value;
+    && builtins.elem value t3AccessValues;
 
-  validateLiteralMetadata = field: value:
-    if isPlainT3Literal value
+  # Match validate_text(expected, "environment id", 256): non-blank, no
+  # surrounding whitespace, <= 256 bytes, no C0/C1 control chars, no context.
+  isValidT3EnvironmentId = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && builtins.stringLength value >= 1
+    && builtins.stringLength value <= 256
+    && hasNoControlChars value
+    && !(lib.any (ws: lib.hasPrefix ws value || lib.hasSuffix ws value) rustWhitespaceChars)
+    && stripRustWhitespace value != "";
+
+  # Match validate_ssh_field (alias, hostname, username): 1..=255 bytes, no
+  # whitespace or control chars, no context.
+  isValidT3SshField = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && builtins.stringLength value >= 1
+    && builtins.stringLength value <= 255
+    && hasNoControlChars value
+    && builtins.match ".*[[:space:]].*" value == null
+    && !(lib.any (ws: lib.hasInfix ws value) rustWhitespaceChars);
+
+  # Match manifest user checks in validate_owner / desktop SSH fallback.
+  isValidT3User = value:
+    isValidT3SshField value
+    && !(lib.hasPrefix "-" value)
+    && !(lib.hasInfix "@" value);
+
+  # Match validate_owner_host: 1..=255 ASCII [A-Za-z0-9._:-], no leading '-'.
+  isValidT3OwnerHost = value:
+    lib.isString value
+    && !(builtins.hasContext value)
+    && builtins.stringLength value >= 1
+    && builtins.stringLength value <= 255
+    && !(lib.hasPrefix "-" value)
+    && builtins.match "[A-Za-z0-9._:-]+" value != null;
+
+  validateField = pred: msg: value:
+    if pred value
     then value
-    else throw "oauth.mkT3EnrollmentManifest: ${field} must be a non-empty literal string without control characters or Nix string context.";
+    else throw "oauth.mkT3EnrollmentManifest: ${msg}";
 
-  validateOptionalLiteralMetadata = field: value:
+  validateOptionalField = pred: msg: value:
     if value == null
     then null
-    else validateLiteralMetadata field value;
+    else validateField pred msg value;
 
   validateOptionalPort = field: value:
     if value == null
@@ -344,7 +389,7 @@
     desktop ? null,
     peers ? [],
   }: {
-    user = validateLiteralMetadata "user" user;
+    user = validateField isValidT3User "user must be a 1..255 character literal username without leading '-', '@', whitespace, control characters, or Nix string context." user;
     baseDir = validateRuntimeDirectory "baseDir" baseDir;
     t3 = validateCommandPath "t3" t3;
     desktop =
@@ -353,15 +398,15 @@
       else validateCommandPath "desktop" desktop;
     peers =
       map (peer: {
-        environmentId = validateOptionalLiteralMetadata "peer.environmentId" (peer.environmentId or null);
-        access = validateLiteralMetadata "peer.access" peer.access;
+        environmentId = validateOptionalField isValidT3EnvironmentId "peer.environmentId must be null or a 1..256 character non-blank literal string without surrounding whitespace, control characters, or Nix string context." (peer.environmentId or null);
+        access = validateField isValidT3Access "peer.access must be one of [${lib.concatStringsSep ", " t3AccessValues}] without Nix string context." peer.access;
         urls = map (validateT3OriginUrl ["http://" "https://"] "peer.urls") (peer.urls or []);
         pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
         owner =
           if (peer.owner or null) == null
           then null
           else {
-            host = validateLiteralMetadata "owner.host" peer.owner.host;
+            host = validateField isValidT3OwnerHost "owner.host must be a 1..255 character ASCII [A-Za-z0-9._:-] host or SSH alias without leading '-' or Nix string context." peer.owner.host;
             t3 = validateAbsoluteCommandPath "owner.t3" peer.owner.t3;
             baseDir = validateRuntimeDirectory "owner.baseDir" peer.owner.baseDir;
           };
@@ -381,9 +426,9 @@
               if (peer.desktop.ssh or null) == null
               then null
               else {
-                alias = validateLiteralMetadata "desktop.ssh.alias" peer.desktop.ssh.alias;
-                hostname = validateLiteralMetadata "desktop.ssh.hostname" peer.desktop.ssh.hostname;
-                username = validateOptionalLiteralMetadata "desktop.ssh.username" (peer.desktop.ssh.username or null);
+                alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.alias;
+                hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peer.desktop.ssh.hostname;
+                username = validateOptionalField isValidT3SshField "desktop.ssh.username must be null or a 1..255 character literal string without whitespace, control characters, or Nix string context." (peer.desktop.ssh.username or null);
                 port = validateOptionalPort "desktop.ssh.port" (peer.desktop.ssh.port or null);
                 credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peer.desktop.ssh.credentialFile or null);
               };
@@ -395,6 +440,7 @@ in {
   inherit
     enrollmentIdPattern
     supportedProfiles
+    t3AccessValues
     isValidEnrollmentId
     isValidProviderProfile
     isPublicRecoveryRecipient
@@ -402,7 +448,11 @@ in {
     isRuntimeDirectoryPath
     isT3PrivateFilePath
     isCommandPath
-    isPlainT3Literal
+    isValidT3Access
+    isValidT3EnvironmentId
+    isValidT3SshField
+    isValidT3User
+    isValidT3OwnerHost
     isSafeT3OriginUrl
     unitName
     stateDirectory

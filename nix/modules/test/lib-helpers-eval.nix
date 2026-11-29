@@ -1242,7 +1242,8 @@ in
       baseDir = "/var/lib/T3 [work]";
       peers = [
         {
-          access = "manual";
+          environmentId = "env_atlas";
+          access = "approval-required";
           urls = ["https://atlas.example.ts.net/"];
           pairingCodeFile = "/run/t3/T3 [work]/pairing-code";
           desktop = {
@@ -1261,12 +1262,77 @@ in
       ];
     }).peers).pairingCodeFile
   == "/run/t3/T3 [work]/pairing-code";
+  # Field-specific T3 metadata validation matches crates/provenance-t3-enroll/src/lib.rs.
+  assert lib.all oauth.isValidT3Access oauth.t3AccessValues;
+  assert !(oauth.isValidT3Access "manual");
+  assert !(oauth.isValidT3Access (builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "auto"));
+  assert oauth.isValidT3OwnerHost "atlas" && oauth.isValidT3OwnerHost "::1" && oauth.isValidT3OwnerHost (repeatChar 255 "a");
+  assert !(oauth.isValidT3OwnerHost "atlas office") && !(oauth.isValidT3OwnerHost "-atlas") && !(oauth.isValidT3OwnerHost "user@atlas") && !(oauth.isValidT3OwnerHost (repeatChar 256 "a"));
+  assert oauth.isValidT3EnvironmentId "env_atlas" && oauth.isValidT3EnvironmentId (repeatChar 256 "a");
+  assert !(oauth.isValidT3EnvironmentId "   ") && !(oauth.isValidT3EnvironmentId " env_atlas") && !(oauth.isValidT3EnvironmentId (repeatChar 257 "a"));
+  assert oauth.isValidT3SshField "atlas.example.ts.net" && !(oauth.isValidT3SshField "atlas office") && !(oauth.isValidT3SshField (repeatChar 256 "a"));
+  assert oauth.isValidT3User "alice" && !(oauth.isValidT3User "-alice") && !(oauth.isValidT3User "alice@host") && !(oauth.isValidT3User "alice bob");
   assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
     user = "alice";
     baseDir = "/home/alice/.t3";
     peers = [
       {
+        environmentId = "env_atlas";
         access = "manual";
+        urls = ["https://atlas.example.ts.net/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        owner = {
+          host = "atlas office";
+          t3 = "/run/current-system/sw/bin/t3";
+          baseDir = "/var/lib/t3-owner";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = " env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
+        desktop.ssh = {
+          alias = "atlas office";
+          hostname = "atlas.example.ts.net";
+          credentialFile = "/run/agenix/t3-ssh";
+        };
+      }
+    ];
+  }));
+  assert fails (builtins.toJSON (oauth.mkT3EnrollmentManifest {
+    user = "alice";
+    baseDir = "/home/alice/.t3";
+    peers = [
+      {
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = ["https://user:secret@atlas.example.ts.net"];
       }
     ];
@@ -1276,7 +1342,8 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = [(builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "https://atlas.example.ts.net")];
       }
     ];
@@ -1286,7 +1353,8 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = ["https://atlas.example.ts.net"];
         desktop.bearer = {
           httpBaseUrl = "https://user:secret@atlas.example.ts.net/";
@@ -1301,7 +1369,8 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
         urls = ["https://atlas.example.ts.net"];
         desktop.bearer = {
           httpBaseUrl = "https://atlas.example.ts.net/";
@@ -1321,7 +1390,7 @@ in
     peers = [
       {
         environmentId = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "env_atlas";
-        access = "manual";
+        access = "approval-required";
         urls = ["https://atlas.example.ts.net/"];
       }
     ];
@@ -1332,6 +1401,7 @@ in
     peers = [
       {
         access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         owner = {
           host = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
           t3 = "/run/current-system/sw/bin/t3";
@@ -1345,7 +1415,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         desktop.ssh = {
           alias = builtins.substring 0 0 "${./lib-helpers-eval.nix}" + "atlas";
           hostname = "atlas.example.ts.net";
@@ -1359,7 +1431,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         desktop.ssh = {
           alias = "atlas";
           hostname = "atlas.example.ts.net";
@@ -1374,7 +1448,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         desktop.ssh = {
           alias = "atlas";
           hostname = "atlas.example.ts.net";
@@ -1389,7 +1465,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         desktop.ssh = {
           alias = "atlas";
           hostname = "atlas.example.ts.net";
@@ -1463,7 +1541,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         pairingCodeFile = ./lib-helpers-eval.nix;
       }
     ];
@@ -1473,7 +1553,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://atlas.example.ts.net/"];
         pairingCodeFile = "/nix/store/x-pairing-code";
       }
     ];
@@ -1483,10 +1565,12 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://peer.example.test/"];
         desktop.bearer = {
-          httpBaseUrl = "https://peer.example.test";
-          wsBaseUrl = "wss://peer.example.test";
+          httpBaseUrl = "https://peer.example.test/";
+          wsBaseUrl = "wss://peer.example.test/";
           credentialFile = ./lib-helpers-eval.nix;
         };
       }
@@ -1497,7 +1581,9 @@ in
     baseDir = "/home/alice/.t3";
     peers = [
       {
-        access = "manual";
+        environmentId = "env_atlas";
+        access = "approval-required";
+        urls = ["https://peer.example.test/"];
         desktop.ssh = {
           alias = "peer";
           hostname = "peer.example.test";
