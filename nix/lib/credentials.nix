@@ -105,11 +105,12 @@
     else if lib.hasInfix "@" name
     then let
       parts = lib.splitString "@" name;
+      instance = builtins.elemAt parts 1;
     in
       builtins.length parts
       == 2
       && isSafeName (builtins.elemAt parts 0)
-      && isSafeName (builtins.elemAt parts 1)
+      && (isSafeName instance || isSafeUser instance)
     else isSafeName name;
 
   isTemplateOwned = {

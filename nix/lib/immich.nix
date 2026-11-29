@@ -14,12 +14,12 @@ in {
   inherit provisionTokenPatch provisionTokenPatches provisionTokenPatchFor;
 
   # Override an Immich package derivation to include the matching
-  # trusted-local-provision-token patch for its upstream version.
+  # trusted-local-provision-token patch for its final upstream version.
   patchPackage = immich:
-    immich.overrideAttrs (old: {
+    immich.overrideAttrs (finalAttrs: prevAttrs: {
       patches =
-        (old.patches or [])
-        ++ [(provisionTokenPatchFor (old.version or immich.version))];
+        (prevAttrs.patches or [])
+        ++ [(provisionTokenPatchFor (finalAttrs.version or prevAttrs.version or immich.version))];
     });
 
   usersFromKanidmPersons = {

@@ -112,6 +112,18 @@
       ExecStart = "/bin/worker";
       User = "alice";
     };
+    "t3-runner@_worker".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "_worker";
+    };
+    "t3-runner@_worker_pct".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "%i";
+    };
+    "%n@_worker".serviceConfig = {
+      ExecStart = "/bin/worker";
+      User = "_worker";
+    };
     "double@at@alice".serviceConfig = {
       ExecStart = "/bin/worker";
       User = "%i";
@@ -257,16 +269,12 @@
   };
 
   # ---- lib.immich ----------------------------------------------------------
-  fakeImmich = version: {
-    inherit version;
-    overrideAttrs = fn: let
-      res = fn {
-        inherit version;
-        patches = [];
-      };
-    in
-      res;
-  };
+  fakeImmich = version:
+    pkgs.stdenvNoCC.mkDerivation {
+      pname = "immich-fixture";
+      inherit version;
+      dontUnpack = true;
+    };
 
   # ---- lib.stalwart --------------------------------------------------------
   swOidcDir = swlib.oidcDirectory {
@@ -365,6 +373,21 @@ in
     services = mockServices;
     unit = "foo@";
     user = "alice";
+  });
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "t3-runner@_worker";
+    user = "_worker";
+  };
+  assert creds.isInstanceOwned {
+    services = mockServices;
+    unit = "t3-runner@_worker_pct";
+    user = "_worker_pct";
+  };
+  assert !(creds.isInstanceOwned {
+    services = mockServices;
+    unit = "%n@_worker";
+    user = "_worker";
   });
   assert !(creds.isInstanceOwned {
     services = mockServices;
@@ -639,6 +662,29 @@ in
   assert immichLib.provisionTokenPatchFor "3.3.0" == immichLib.provisionTokenPatches.esm;
   assert (immichLib.patchPackage (fakeImmich "3.2.2")).patches == [immichLib.provisionTokenPatches.legacy];
   assert (immichLib.patchPackage (fakeImmich "3.3.0")).patches == [immichLib.provisionTokenPatches.esm];
+  assert (immichLib.patchPackage ((fakeImmich "3.2.2").overrideAttrs {
+    version = "3.3.0";
+    __intentionallyOverridingVersion = true;
+  })).patches
+  == [immichLib.provisionTokenPatches.esm];
+  assert ((immichLib.patchPackage (fakeImmich "3.2.2")).overrideAttrs {
+    version = "3.3.0";
+    __intentionallyOverridingVersion = true;
+  }).patches
+  == [immichLib.provisionTokenPatches.esm];
+  assert ((immichLib.patchPackage (fakeImmich "3.3.0")).overrideAttrs {
+    version = "3.2.3";
+    __intentionallyOverridingVersion = true;
+  }).patches
+  == [immichLib.provisionTokenPatches.legacy];
+  assert builtins.elem immichLib.provisionTokenPatches.esm (((immichLib.patchPackage pkgs.immich).overrideAttrs {
+    version = "3.3.0";
+    __intentionallyOverridingVersion = true;
+  }).patches);
+  assert builtins.elem immichLib.provisionTokenPatches.esm ((immichLib.patchPackage (pkgs.immich.overrideAttrs {
+    version = "3.3.0";
+    __intentionallyOverridingVersion = true;
+  })).patches);
   # lib.stalwart checks
   assert swlib.credentialPath "internal_oauth_key" == "/run/credentials/stalwart.service/internal_oauth_key";
   assert swlib.mkCredentialSecret "internal_oauth_key"
