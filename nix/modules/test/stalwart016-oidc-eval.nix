@@ -133,6 +133,18 @@
       }
     ];
   };
+  coercedObjectProviderRegistry = evaluate {
+    services.stalwart016.provision.registryConfig = [
+      {
+        "@type" = "update";
+        object.outPath = "OidcProvider";
+        value.encryptionKey = {
+          "@type" = "Value";
+          secret = "inline-secret-must-fail";
+        };
+      }
+    ];
+  };
   createShapedProviderRegistry = evaluate {
     services.stalwart016.provision.registryConfig = [
       {
@@ -389,6 +401,7 @@ in
   assert failed inlineValueProviderRegistry != [];
   assert failed aliasInlineProviderRegistry != [];
   assert failed nbspAliasProviderRegistry != [];
+  assert failed coercedObjectProviderRegistry != [];
   assert failed createShapedProviderRegistry != [];
   assert failed nestedSingletonUpdateRegistry != [];
   assert failed partialPatchProviderRegistry != [];
@@ -398,6 +411,7 @@ in
   assert fails inlineValueProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails aliasInlineProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails nbspAliasProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
+  assert fails coercedObjectProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails createShapedProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails nestedSingletonUpdateRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;
   assert fails partialPatchProviderRegistry.config.environment.etc."stalwart016/apply.ndjson".source.drvPath;

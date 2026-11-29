@@ -50,7 +50,11 @@
     builtins.isAttrs payload
     && lib.all (key: isSafeProviderFieldValue key payload.${key}) (builtins.attrNames payload);
   isSafeRegistryProviderOp = op:
-    if !isOidcProviderOp op
+    if !(builtins.isAttrs op && !(op ? outPath) && !(op ? __toString))
+    then false
+    else if (op ? object) && !(lib.isString op.object)
+    then false
+    else if !isOidcProviderOp op
     then true
     else
       (
