@@ -1,0 +1,37 @@
+[package]
+name = "postiz-provision"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Declarative Postiz OIDC wiring and automatic Organization API key gathering"
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+authors.workspace = true
+keywords = ["postiz", "provisioning", "tokens", "iam"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "postiz-provision"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+libc = "0.2"
+rand.workspace = true
+# TLS features kept LOCAL (see root Cargo.toml). Postiz is normally reached on
+# loopback over plain HTTP, while HTTPS endpoints remain supported via native roots.
+reqwest = { version = "0.12", default-features = false, features = [
+  "json",
+  "rustls-tls-native-roots",
+  "blocking",
+] }
+serde.workspace = true
+serde_json.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

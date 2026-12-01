@@ -226,6 +226,7 @@
             tuwunel-provision
             windmill-provision
             n8n-provision
+            postiz-provision
           ];
         };
 
@@ -273,6 +274,7 @@
         tuwunel = import ./nix/modules/config-only/tuwunel.nix {inherit self;};
         windmillProvision = import ./nix/modules/service-bootstrap/windmill.nix {inherit self;};
         n8nProvision = import ./nix/modules/service-bootstrap/n8n.nix {inherit self;};
+        postizProvision = import ./nix/modules/service-oidc/postiz.nix {inherit self;};
         default = {imports = [self.nixosModules.rauthy];};
       };
 
@@ -345,7 +347,7 @@
           '';
         });
       in {
-        inherit (crates.packages) identity-cli immich-provision kanidm-state-render rauthy-provision rauthy-state-render vikunja-provision forgejo-provision github-provision stalwart016-provision tuwunel-provision windmill-provision n8n-provision;
+        inherit (crates.packages) identity-cli immich-provision kanidm-state-render rauthy-provision rauthy-state-render vikunja-provision forgejo-provision github-provision stalwart016-provision tuwunel-provision windmill-provision n8n-provision postiz-provision;
         rauthy-vikunja-groups = rauthyVikunjaGroups;
       };
     };

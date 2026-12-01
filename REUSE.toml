@@ -4,7 +4,10 @@ version = 1
 path = [
   "crates/windmill-provision/**",
   "crates/n8n-provision/**",
+  "crates/postiz-provision/**",
   "nix/modules/service-bootstrap/**",
+  "nix/modules/service-oidc/postiz.nix",
+  "nix/modules/test/postiz-provision-eval.nix",
   "nix/modules/test/windmill-provision-eval.nix",
   "nix/modules/test/windmill-bootstrap-vmtest.nix",
   "nix/modules/test/n8n-provision-eval.nix",

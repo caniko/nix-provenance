@@ -19,6 +19,7 @@ members = [
   "crates/tuwunel-provision",
   "crates/windmill-provision",
   "crates/n8n-provision",
+  "crates/postiz-provision",
 ]
 
 # Shared package metadata. `version` is intentionally NOT inherited — each crate

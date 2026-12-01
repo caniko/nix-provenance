@@ -71,6 +71,7 @@
   tuwunelArgs = mkArgs "tuwunel-provision";
   windmillArgs = mkArgs "windmill-provision";
   n8nArgs = mkArgs "n8n-provision";
+  postizArgs = mkArgs "postiz-provision";
 
   immichDeps = craneLib.buildDepsOnly immichArgs;
   kanidmStateRenderDeps = craneLib.buildDepsOnly kanidmStateRenderArgs;
@@ -89,6 +90,7 @@
   tuwunelDeps = craneLib.buildDepsOnly tuwunelArgs;
   windmillDeps = craneLib.buildDepsOnly windmillArgs;
   n8nDeps = craneLib.buildDepsOnly n8nArgs;
+  postizDeps = craneLib.buildDepsOnly postizArgs;
 in {
   args = {
     immich-provision = immichArgs;
@@ -108,6 +110,7 @@ in {
     tuwunel-provision = tuwunelArgs;
     windmill-provision = windmillArgs;
     n8n-provision = n8nArgs;
+    postiz-provision = postizArgs;
   };
 
   cargoArtifacts = {
@@ -128,6 +131,7 @@ in {
     tuwunel-provision = tuwunelDeps;
     windmill-provision = windmillDeps;
     n8n-provision = n8nDeps;
+    postiz-provision = postizDeps;
   };
 
   packages = {
@@ -310,6 +314,16 @@ in {
         meta = {
           description = "Declarative n8n owner and credential bootstrap";
           mainProgram = "n8n-provision";
+          license = with lib.licenses; [mit asl20];
+        };
+      });
+
+    postiz-provision = craneLib.buildPackage (postizArgs
+      // {
+        cargoArtifacts = postizDeps;
+        meta = {
+          description = "Declarative Postiz OIDC wiring and automatic Organization API key gathering";
+          mainProgram = "postiz-provision";
           license = with lib.licenses; [mit asl20];
         };
       });

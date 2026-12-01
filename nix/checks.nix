@@ -52,6 +52,7 @@
   tuwunelEval = evalSystem ./modules/test/tuwunel-eval.nix;
   windmillEval = evalSystem ./modules/test/windmill-provision-eval.nix;
   n8nEval = evalSystem ./modules/test/n8n-provision-eval.nix;
+  postizEval = evalSystem ./modules/test/postiz-provision-eval.nix;
   identityCliEval = evalSystem ./modules/test/identity-cli-eval.nix;
   stalwartOauthBootstrapPasswordFile = "\${XDG_RUNTIME_DIR}/agenix/stalwart_account_can";
 
@@ -166,6 +167,7 @@ in
     inherit (packages) tuwunel-provision;
     inherit (packages) windmill-provision;
     inherit (packages) n8n-provision;
+    inherit (packages) postiz-provision;
     inherit (packages) provenance-rbw;
     inherit (packages) provenance-t3-enroll;
     inherit docs;
@@ -599,6 +601,7 @@ in
     tuwunel-provision-clippy = mkClippy "tuwunel-provision";
     windmill-provision-clippy = mkClippy "windmill-provision";
     n8n-provision-clippy = mkClippy "n8n-provision";
+    postiz-provision-clippy = mkClippy "postiz-provision";
 
     # Tests: immich keeps cargoTest, rauthy keeps cargoNextest (preserved semantics).
     rbw-test = craneLib.cargoTest (
@@ -792,6 +795,14 @@ in
       args.n8n-provision
       // {
         cargoArtifacts = cargoArtifacts.n8n-provision;
+        doCheck = true;
+      }
+    );
+
+    postiz-provision-test = craneLib.cargoTest (
+      args.postiz-provision
+      // {
+        cargoArtifacts = cargoArtifacts.postiz-provision;
         doCheck = true;
       }
     );
@@ -1608,6 +1619,60 @@ in
         ! grep -q '"workflows"' "$no_workflows_state"
         ! grep -q 'data_file_prefixes' "$state_file"
         ! grep -q '/run/agenix' "$state_file"
+        touch $out
+      '';
+
+    postiz-module-eval = let
+      svc = postizEval.config.systemd.services.postiz-provision;
+      timer = postizEval.config.systemd.timers.postiz-provision;
+      json = builtins.toJSON;
+      failed = c: lib.filter (m: lib.hasPrefix "services.postiz.provision" m) (map (a: a.message) (lib.filter (a: !a.assertion) c.assertions));
+      ext = m: postizEval.extendModules {modules = [m];};
+      worldMode = ext {services.postiz.provision.tokens.fleetix-hub.mode = lib.mkForce "0644";};
+      storePath = ext {services.postiz.provision.tokens.fleetix-hub.path = lib.mkForce "/nix/store/x-token";};
+      plainHttp = ext {services.postiz.provision.url = lib.mkForce "http://postiz.example.test";};
+      badUnit = ext {services.postiz.provision.notifyUnits = lib.mkForce ["bad unit"];};
+      withOauth = ext {
+        services.postiz.provision.oauth = {
+          enable = true;
+          authUrl = "https://auth.example.test/ui/oauth2";
+          tokenUrl = "https://auth.example.test/oauth2/token";
+          userInfoUrl = "https://auth.example.test/oauth2/openid/postiz/userinfo";
+          clientId = "postiz";
+          clientSecretFile = "/run/agenix/postiz-oidc-secret";
+        };
+      };
+      storeOauthSecret = ext {
+        services.postiz.provision.oauth = {
+          enable = true;
+          authUrl = "https://auth.example.test/ui/oauth2";
+          tokenUrl = "https://auth.example.test/oauth2/token";
+          userInfoUrl = "https://auth.example.test/oauth2/openid/postiz/userinfo";
+          clientId = "postiz";
+          clientSecretFile = "/nix/store/x-oauth-secret";
+        };
+      };
+    in
+      runCommand "postiz-module-eval" {} ''
+        test ${lib.escapeShellArg (json (failed postizEval.config))} = '[]'
+        test ${lib.escapeShellArg (json (failed worldMode.config))} != '[]'
+        test ${lib.escapeShellArg (json (failed storePath.config))} != '[]'
+        test ${lib.escapeShellArg (json (failed plainHttp.config))} != '[]'
+        test ${lib.escapeShellArg (json (failed badUnit.config))} != '[]'
+        test ${lib.escapeShellArg (json (failed withOauth.config))} = '[]'
+        test ${lib.escapeShellArg (json (failed storeOauthSecret.config))} != '[]'
+        test ${lib.escapeShellArg svc.serviceConfig.Type} = oneshot
+        printf '%s' ${lib.escapeShellArg (json svc.after)} | grep -q postiz-backend.service
+        printf '%s' ${lib.escapeShellArg (json timer.partOf)} | grep -q postiz-backend.service
+        state_file=$(printf '%s' ${lib.escapeShellArg svc.serviceConfig.ExecStart} | grep -o '/nix/store/[^ ]*postiz-provision-state.json')
+        grep -q '"allow_pending":true' "$state_file"
+        grep -q '"database":"postiz"' "$state_file"
+        grep -q '"fleetix-hub":{"group":"fleetix-hub","mode":"0400","owner":"fleetix-hub","path":"/var/lib/postiz-provision/tokens/fleetix-hub"}' "$state_file"
+        grep -q '"notify_units":\["fleetix-hub.service"\]' "$state_file"
+        # OIDC client secret rides via LoadCredential into tmpfs EnvironmentFile, never Environment=.
+        printf '%s' ${lib.escapeShellArg (json withOauth.config.systemd.services.postiz-backend.serviceConfig.LoadCredential)} | grep -q 'oauth-client-secret:/run/agenix/postiz-oidc-secret'
+        printf '%s' ${lib.escapeShellArg (json withOauth.config.systemd.services.postiz-backend.serviceConfig.EnvironmentFile)} | grep -q '/run/postiz-provision/oauth.env'
+        ! printf '%s' ${lib.escapeShellArg (json withOauth.config.systemd.services.postiz-backend.environment)} | grep -q CLIENT_SECRET
         touch $out
       '';
 
