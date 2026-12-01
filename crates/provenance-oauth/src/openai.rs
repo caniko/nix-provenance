@@ -145,6 +145,14 @@ impl OpenAi {
             previous.opencode.is_none(),
             "openai/opencode grants are refreshed only by OpenCode"
         );
+        self.refresh_with_timeout_for_proxy(previous, timeout)
+    }
+
+    pub fn refresh_with_timeout_for_proxy(
+        &self,
+        previous: &Grant,
+        timeout: Duration,
+    ) -> Result<Grant> {
         self.exchange_with_timeout(
             &[
                 ("grant_type", "refresh_token"),
@@ -183,10 +191,46 @@ impl OpenAi {
 fn into_grant(tokens: Tokens, previous: Option<&Grant>, now: u64) -> Result<Grant> {
     // These claims are metadata from a token received over authenticated TLS,
     // not a JWT signature-verification or user-authentication boundary.
-    let account_id = account(&tokens.access_token.0)
-        .or_else(|| tokens.id_token.as_ref().and_then(|token| account(&token.0)))
-        .or_else(|| previous.map(|grant| grant.account_id.clone()))
-        .context("OpenAI token is missing its ChatGPT account ID")?;
+    let workspace = account(&tokens.access_token.0)
+        .or_else(|| tokens.id_token.as_ref().and_then(|token| account(&token.0)));
+    let (account_id, opencode) = if let Some((previous, mut opencode)) =
+        previous.and_then(|grant| Some((grant, grant.opencode.clone()?)))
+    {
+        let next_workspace = workspace
+            .filter(|id| {
+                !id.is_empty() && id.len() <= 256 && id.bytes().all(|b| b.is_ascii_graphic())
+            })
+            .context("OpenAI refresh token response is missing a valid ChatGPT workspace ID")?;
+        if let Some(prev_workspace) =
+            account(&previous.access_token.0).or_else(|| opencode.account_id().map(str::to_owned))
+        {
+            ensure!(
+                next_workspace == prev_workspace,
+                "refresh changed the authorized ChatGPT workspace"
+            );
+        }
+        // OpenCode binds the grant to the credential entry, not the workspace.
+        opencode.set_account_id(&next_workspace);
+        let prev_user =
+            user(&previous.access_token.0).or_else(|| opencode.user_id().map(str::to_owned));
+        let next_user = user(&tokens.access_token.0)
+            .or_else(|| tokens.id_token.as_ref().and_then(|token| user(&token.0)));
+        if let Some(prev) = prev_user {
+            ensure!(
+                next_user.as_deref() == Some(prev.as_str()),
+                "refresh changed the authorized ChatGPT user"
+            );
+        }
+        if let Some(id) = next_user {
+            opencode.set_user_id(&id);
+        }
+        (previous.account_id.clone(), Some(opencode))
+    } else {
+        let account_id = workspace
+            .or_else(|| previous.map(|grant| grant.account_id.clone()))
+            .context("OpenAI token is missing its ChatGPT account ID")?;
+        (account_id, None)
+    };
     let refresh_token = tokens
         .refresh_token
         .or_else(|| previous.map(|grant| grant.refresh_token.clone()))
@@ -208,26 +252,240 @@ fn into_grant(tokens: Tokens, previous: Option<&Grant>, now: u64) -> Result<Gran
         client: None,
         project_id: None,
         scopes: None,
-        opencode: None,
+        opencode,
     };
     grant.validate()?;
     Ok(grant)
 }
 
-fn account(token: &str) -> Option<String> {
+fn jwt_claims(token: &str) -> Option<serde_json::Value> {
     let payload = token.split('.').nth(1)?;
     let bytes = Zeroizing::new(URL_SAFE_NO_PAD.decode(payload).ok()?);
-    let claims: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    claims
+    serde_json::from_slice(&bytes).ok()
+}
+
+pub(crate) fn account(token: &str) -> Option<String> {
+    jwt_claims(token)?
         .get("https://api.openai.com/auth")?
         .get("chatgpt_account_id")?
         .as_str()
         .map(str::to_owned)
 }
 
+pub(crate) fn user(token: &str) -> Option<String> {
+    let claims = jwt_claims(token)?;
+    let id = claims
+        .get("https://api.openai.com/auth")?
+        .get("chatgpt_user_id")?
+        .as_str()?
+        .trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+pub(crate) fn jwt_expires_at_ms(token: &str) -> Option<u64> {
+    let exp = jwt_claims(token)?.get("exp")?.as_u64()?;
+    (exp > 0).then_some(exp)?.checked_mul(1000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        Config, Enrollment, Target,
+        budget::AccessBudget,
+        state::{AccessOptions, Store},
+    };
+
+    const CREDENTIAL_ID: &str = "oc-cred-id";
+    const WORKSPACE_ID: &str = "ws-a";
+    const USER_ID: &str = "user-a";
+
+    fn jwt(claims: serde_json::Value) -> Secret {
+        Secret(format!(
+            "e30.{}.fixture",
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        ))
+    }
+
+    fn workspace_token(workspace: &str) -> Secret {
+        jwt(serde_json::json!({
+            "https://api.openai.com/auth": {"chatgpt_account_id": workspace}
+        }))
+    }
+
+    fn opencode_grant() -> Grant {
+        Grant {
+            access_token: workspace_token(WORKSPACE_ID),
+            refresh_token: Secret("refresh".into()),
+            expires_at: 123,
+            account_id: CREDENTIAL_ID.into(),
+            client: None,
+            project_id: None,
+            scopes: None,
+            opencode: Some(
+                serde_json::from_value(serde_json::json!({
+                    "methodID": "chatgpt", "metadata": {"accountId": WORKSPACE_ID}
+                }))
+                .unwrap(),
+            ),
+        }
+    }
+
+    #[test]
+    fn opencode_refresh_checks_workspace_continuity_for_an_opaque_bearer() {
+        let mut previous = opencode_grant();
+        previous.access_token = Secret("old-opaque".into());
+        let tokens = |workspace| Tokens {
+            access_token: workspace_token(workspace),
+            refresh_token: Some(Secret("rotated".into())),
+            expires_in: 3600,
+            id_token: Some(workspace_token(WORKSPACE_ID)),
+        };
+        let error = into_grant(tokens("ws-b"), Some(&previous), 100).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "refresh changed the authorized ChatGPT workspace"
+        );
+        let next = into_grant(tokens(WORKSPACE_ID), Some(&previous), 100).unwrap();
+        assert_eq!(next.account_id, CREDENTIAL_ID);
+        assert_eq!(next.opencode.unwrap().account_id(), Some(WORKSPACE_ID));
+    }
+
+    #[test]
+    fn opencode_refresh_requires_a_valid_workspace_claim() {
+        let mut previous = opencode_grant();
+        let tokens = |id_token| Tokens {
+            access_token: Secret("opaque".into()),
+            refresh_token: None,
+            expires_in: 3600,
+            id_token,
+        };
+        let next = into_grant(
+            tokens(Some(workspace_token(WORKSPACE_ID))),
+            Some(&previous),
+            100,
+        )
+        .unwrap();
+        assert_eq!(next.account_id, CREDENTIAL_ID);
+        previous.access_token = Secret("old-opaque".into());
+        for id_token in [None, Some(workspace_token(""))] {
+            let error = into_grant(tokens(id_token), Some(&previous), 100).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "OpenAI refresh token response is missing a valid ChatGPT workspace ID"
+            );
+        }
+        let next = into_grant(
+            tokens(Some(workspace_token(WORKSPACE_ID))),
+            Some(&previous),
+            100,
+        )
+        .unwrap();
+        assert_eq!(next.account_id, CREDENTIAL_ID);
+    }
+
+    #[test]
+    fn proxy_refresh_rotates_expired_jwt_and_preserves_chatgpt_identity() {
+        const NOW: u64 = 2_000;
+        let identity_token = |user_id| {
+            jwt(serde_json::json!({
+                "exp": 1,
+                "https://api.openai.com/auth": {
+                    "chatgpt_account_id": WORKSPACE_ID, "chatgpt_user_id": user_id
+                }
+            }))
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            version: 1,
+            target: Target {
+                host: "host".into(),
+                user: "user".into(),
+                provider: "openai".into(),
+                profile: "opencode".into(),
+                account: "work".into(),
+                enrollment: None,
+            },
+            state_directory: dir.path().join("state"),
+            recovery_recipients: vec![age::x25519::Identity::generate().to_public().to_string()],
+        };
+        let mut initial = opencode_grant();
+        initial.access_token = identity_token(USER_ID);
+        initial.expires_at = NOW + 7_200_000;
+        initial.opencode = Some(
+            serde_json::from_value(serde_json::json!({
+                "methodID": "chatgpt", "metadata": {"other": "preserved"}
+            }))
+            .unwrap(),
+        );
+        let store = Store::lock(&config).unwrap();
+        store
+            .apply(
+                &Enrollment {
+                    version: 1,
+                    target: config.target.clone(),
+                    generation: 1,
+                    grant: initial,
+                },
+                true,
+            )
+            .unwrap();
+        let error = store
+            .access(|| Ok(NOW), |_| panic!("stock access must not refresh"))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "openai/opencode grants are refreshed only by OpenCode"
+        );
+        let next_access = Secret("rotated-opaque".into());
+        let tokens = |id_token| Tokens {
+            access_token: next_access.clone(),
+            refresh_token: Some(Secret("rotated".into())),
+            expires_in: 3600,
+            id_token,
+        };
+        let access = store
+            .access_with_options(
+                || Ok(NOW),
+                &AccessBudget::default(),
+                &AccessOptions {
+                    proxy: true,
+                    ..AccessOptions::default()
+                },
+                |previous, _| {
+                    into_grant(tokens(Some(identity_token(USER_ID))), Some(previous), NOW)
+                },
+            )
+            .unwrap();
+        assert_eq!(access.account_id, CREDENTIAL_ID);
+        assert_eq!(access.chatgpt_account_id.as_deref(), Some(WORKSPACE_ID));
+        let json = serde_json::to_value(&access).unwrap();
+        assert_eq!(json["accountId"], CREDENTIAL_ID);
+        assert_eq!(json["chatgptAccountId"], WORKSPACE_ID);
+        assert_eq!(json["chatgptUserId"], USER_ID);
+        assert_eq!(access.access_token.0, next_access.0);
+        let stored = store.opencode_grant().unwrap();
+        stored.validate_for(&config.target).unwrap();
+        assert_eq!(stored.account_id, CREDENTIAL_ID);
+        assert_eq!(
+            serde_json::to_value(&stored.opencode).unwrap(),
+            serde_json::json!({
+                "methodID": "chatgpt",
+                "metadata": {"other": "preserved", "accountId": WORKSPACE_ID, "chatgptUserId": USER_ID}
+            })
+        );
+        for id_token in [identity_token("user-b"), workspace_token(WORKSPACE_ID)] {
+            let error = into_grant(tokens(Some(id_token)), Some(&stored), NOW).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "refresh changed the authorized ChatGPT user"
+            );
+        }
+        assert_eq!(stored.refresh_token.0, "rotated");
+        let status = store.status().unwrap();
+        assert_eq!(status["revision"], 1);
+        assert_eq!(status["state"], "enrolled");
+    }
 
     #[test]
     fn malformed_response_never_exposes_token_material() {

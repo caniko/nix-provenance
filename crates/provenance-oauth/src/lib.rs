@@ -169,6 +169,19 @@ impl Target {
         );
         Ok(())
     }
+
+    pub fn require_proxy_access(&self) -> Result<()> {
+        ensure!(
+            self.provider != "google",
+            "{}",
+            self.google_refresh_owner_message()
+        );
+        ensure!(
+            self.provider == "openai" && matches!(self.profile.as_str(), "chatgpt" | "opencode"),
+            "unsupported OAuth profile for proxy access"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -370,6 +383,10 @@ pub struct Access {
     pub access_token: Secret,
     pub expires_at: u64,
     pub account_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chatgpt_account_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chatgpt_user_id: Option<String>,
 }
 
 pub fn now() -> Result<u64> {

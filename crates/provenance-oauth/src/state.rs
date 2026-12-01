@@ -15,6 +15,12 @@ use zeroize::Zeroizing;
 
 const MAX_JSON: u64 = 128 * 1024;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccessOptions {
+    pub proxy: bool,
+    pub refresh_if_access_sha256: Option<[u8; 32]>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct State {
@@ -254,7 +260,21 @@ impl<'a> Store<'a> {
         budget: &AccessBudget,
         refresh: impl FnOnce(&Grant, Duration) -> Result<Grant>,
     ) -> Result<Access> {
-        self.config.target.require_access()?;
+        self.access_with_options(clock, budget, &AccessOptions::default(), refresh)
+    }
+
+    pub fn access_with_options(
+        &self,
+        clock: impl Fn() -> Result<u64>,
+        budget: &AccessBudget,
+        options: &AccessOptions,
+        refresh: impl FnOnce(&Grant, Duration) -> Result<Grant>,
+    ) -> Result<Access> {
+        if options.proxy {
+            self.config.target.require_proxy_access()?;
+        } else {
+            self.config.target.require_access()?;
+        }
         budget.check()?;
         let now = clock()?;
         let mut state = self.load()?;
@@ -266,7 +286,20 @@ impl<'a> Store<'a> {
             .grant
             .as_ref()
             .context("OAuth enrollment has been removed; authorize a new generation")?;
-        if grant.expires_at <= now.saturating_add(60_000) {
+        let effective_expires_at = |grant: &Grant| {
+            if options.proxy {
+                crate::openai::jwt_expires_at_ms(&grant.access_token.0)
+                    .map_or(grant.expires_at, |jwt_exp| grant.expires_at.min(jwt_exp))
+            } else {
+                grant.expires_at
+            }
+        };
+        let needs_refresh = effective_expires_at(grant) <= now.saturating_add(60_000)
+            || options.refresh_if_access_sha256.is_some_and(|rejected| {
+                let current: [u8; 32] = Sha256::digest(grant.access_token.0.as_bytes()).into();
+                current == rejected
+            });
+        if needs_refresh {
             state.refresh_pending = true;
             // A crash or transport failure after dispatch cannot prove that the
             // provider did not rotate. Record intent before sending anything.
@@ -298,7 +331,7 @@ impl<'a> Store<'a> {
                 "refresh changed the authorized account"
             );
             ensure!(
-                next.expires_at > clock()?.saturating_add(60_000),
+                effective_expires_at(&next) > clock()?.saturating_add(60_000),
                 "refresh returned an expired or unusable grant"
             );
             state.grant = Some(next);
@@ -314,14 +347,33 @@ impl<'a> Store<'a> {
         self.checkpoint(&state)?;
         budget.check()?;
         let grant = state.grant.context("OAuth enrollment has been removed")?;
+        let expires_at = effective_expires_at(&grant);
         ensure!(
-            grant.expires_at > clock()?.saturating_add(60_000),
+            expires_at > clock()?.saturating_add(60_000),
             "access grant became unusable during checkpoint publication; retry access"
         );
+        let chatgpt_account_id = if self.config.target.profile == "opencode" {
+            crate::openai::account(&grant.access_token.0).or_else(|| {
+                grant
+                    .opencode
+                    .as_ref()
+                    .and_then(|details| details.account_id().map(str::to_owned))
+            })
+        } else {
+            Some(grant.account_id.clone())
+        };
+        let chatgpt_user_id = crate::openai::user(&grant.access_token.0).or_else(|| {
+            grant
+                .opencode
+                .as_ref()
+                .and_then(|details| details.user_id().map(str::to_owned))
+        });
         Ok(Access {
             access_token: grant.access_token,
-            expires_at: grant.expires_at,
+            expires_at,
             account_id: grant.account_id,
+            chatgpt_account_id,
+            chatgpt_user_id,
         })
     }
 

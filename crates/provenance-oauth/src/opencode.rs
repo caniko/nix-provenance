@@ -22,6 +22,35 @@ pub struct Details {
     metadata: Option<Map<String, Value>>,
 }
 
+impl Details {
+    pub(crate) fn account_id(&self) -> Option<&str> {
+        let id = self.metadata.as_ref()?.get("accountId")?.as_str()?.trim();
+        (!id.is_empty()).then_some(id)
+    }
+
+    pub(crate) fn set_account_id(&mut self, id: &str) {
+        self.metadata
+            .get_or_insert_with(Map::new)
+            .insert("accountId".into(), Value::String(id.into()));
+    }
+
+    pub(crate) fn user_id(&self) -> Option<&str> {
+        let id = self
+            .metadata
+            .as_ref()?
+            .get("chatgptUserId")?
+            .as_str()?
+            .trim();
+        (!id.is_empty()).then_some(id)
+    }
+
+    pub(crate) fn set_user_id(&mut self, id: &str) {
+        self.metadata
+            .get_or_insert_with(Map::new)
+            .insert("chatgptUserId".into(), Value::String(id.into()));
+    }
+}
+
 impl fmt::Debug for Details {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[REDACTED OpenCode credential details]")

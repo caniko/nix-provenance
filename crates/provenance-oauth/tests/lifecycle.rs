@@ -1,7 +1,10 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use provenance_oauth::{
     Config, Enrollment, Grant, Secret, Target,
-    state::{Store, read_json},
+    budget::AccessBudget,
+    state::{AccessOptions, Store, read_json},
 };
+use sha2::{Digest, Sha256};
 use std::{
     cell::Cell,
     fs,
@@ -64,6 +67,79 @@ fn rotate(grant: &Grant) -> anyhow::Result<Grant> {
         scopes: None,
         opencode: None,
     })
+}
+
+#[test]
+fn rejected_access_digest_refreshes_once_even_before_expiry() {
+    let (_dir, config, _) = fixture();
+    let mut initial = enrollment(&config, 100);
+    initial.grant.expires_at = 9_000_000;
+    Store::lock(&config).unwrap().apply(&initial, true).unwrap();
+    let options = AccessOptions {
+        proxy: true,
+        refresh_if_access_sha256: Some(Sha256::digest(b"initial-access").into()),
+    };
+    let budget = AccessBudget::default();
+    let access = Store::lock(&config)
+        .unwrap()
+        .access_with_options(|| Ok(1000), &budget, &options, |grant, _| rotate(grant))
+        .unwrap();
+    assert_eq!(access.access_token.0, "rotated-access");
+
+    let store = Store::lock(&config).unwrap();
+    let access = store
+        .access_with_options(
+            || Ok(1000),
+            &budget,
+            &options,
+            |_, _| panic!("the rejected token has already been replaced"),
+        )
+        .unwrap();
+    assert_eq!(access.access_token.0, "rotated-access");
+    assert_eq!(store.status().unwrap()["revision"], 1);
+}
+
+#[test]
+fn proxy_access_checks_and_reports_the_rotated_jwt_expiry() {
+    const NOW: u64 = 1_000;
+    for next_exp in [61, 62] {
+        let jwt = |exp| {
+            Secret(format!(
+                "e30.{}.fixture",
+                URL_SAFE_NO_PAD.encode(serde_json::json!({ "exp": exp }).to_string())
+            ))
+        };
+        let (_dir, config, _) = fixture();
+        let mut initial = enrollment(&config, 100);
+        initial.grant.access_token = jwt(61_u64);
+        initial.grant.expires_at = NOW + 7_200_000;
+        let store = Store::lock(&config).unwrap();
+        store.apply(&initial, true).unwrap();
+        let next_access = jwt(next_exp);
+        let result = store.access_with_options(
+            || Ok(NOW),
+            &AccessBudget::default(),
+            &AccessOptions {
+                proxy: true,
+                ..AccessOptions::default()
+            },
+            |grant, _| {
+                let mut next = rotate(grant)?;
+                next.access_token = next_access.clone();
+                Ok(next)
+            },
+        );
+        if next_exp == 61 {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "refresh returned an expired or unusable grant"
+            );
+        } else {
+            let access = result.unwrap();
+            assert_eq!(access.access_token.0, next_access.0);
+            assert_eq!(access.expires_at, next_exp * 1000);
+        }
+    }
 }
 
 #[test]

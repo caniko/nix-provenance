@@ -13,7 +13,7 @@ use provenance_oauth::{
     openai::OpenAi,
     opencode,
     opencode_cli::{self, OpencodeCaptureArgs, OpencodeCheckArgs},
-    state::{Store, atomic_write, read_json},
+    state::{AccessOptions, Store, atomic_write, read_json},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -91,6 +91,12 @@ enum Action {
         /// Emit only the access token for a stock command-based consumer.
         #[arg(long)]
         raw: bool,
+        /// Allow proxy-owned locked access/refresh for `openai/opencode` enrollments.
+        #[arg(long)]
+        proxy: bool,
+        /// Refresh only on expiry or when the stored access token matches this SHA-256 digest.
+        #[arg(long, value_name = "SHA256_HEX")]
+        refresh_if_access_sha256: Option<String>,
     },
     /// Emit an rclone Drive remote to a pipe without refreshing it.
     RcloneConfig {
@@ -132,6 +138,18 @@ enum Action {
     OpencodeCheck(OpencodeCheckArgs),
     /// Validate and optionally materialize a Google OAuth client JSON file without echoing client_secret.
     GoogleClientBootstrap(GoogleClientBootstrapArgs),
+}
+
+fn parse_access_sha256(value: &str) -> Result<[u8; 32]> {
+    ensure!(
+        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "--refresh-if-access-sha256 requires exactly 64 ASCII hex characters"
+    );
+    let mut digest = [0; 32];
+    for (index, byte) in digest.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[2 * index..2 * index + 2], 16)?;
+    }
+    Ok(digest)
 }
 
 fn main() -> ExitCode {
@@ -410,9 +428,27 @@ fn run(config_path: PathBuf, command: Action) -> Result<()> {
     }
     verify_local_target(&config.target)?;
     // Refuse requests for another refresh owner before opening state.
-    if matches!(command, Action::Access { .. }) {
-        config.target.require_access()?;
-    }
+    let access_options = if let Action::Access {
+        proxy,
+        refresh_if_access_sha256,
+        ..
+    } = &command
+    {
+        if *proxy {
+            config.target.require_proxy_access()?;
+        } else {
+            config.target.require_access()?;
+        }
+        Some(AccessOptions {
+            proxy: *proxy,
+            refresh_if_access_sha256: refresh_if_access_sha256
+                .as_deref()
+                .map(parse_access_sha256)
+                .transpose()?,
+        })
+    } else {
+        None
+    };
     ensure!(
         !matches!(
             command,
@@ -443,7 +479,7 @@ fn run(config_path: PathBuf, command: Action) -> Result<()> {
             "Antigravity keyring credentials must be consumed through a pipe"
         );
     }
-    let store = if matches!(command, Action::Access { .. }) {
+    let store = if access_options.is_some() {
         Store::lock_with_budget(&config, &budget)?
     } else {
         Store::lock(&config)?
@@ -456,16 +492,22 @@ fn run(config_path: PathBuf, command: Action) -> Result<()> {
             store.apply(&read_json(&enrollment, true)?, initialize)?;
             println!("{}", store.status()?);
         }
-        Action::Access { raw } => {
+        Action::Access { raw, .. } => {
             ensure!(
                 !std::io::stdout().is_terminal(),
                 "access credentials must be consumed through a pipe"
             );
             // Construct the client before access can persist refresh intent.
             let provider = OpenAi::new()?;
-            let access = store.access_with_budget(now, &budget, |previous, timeout| {
-                provider.refresh_with_timeout(previous, timeout)
-            })?;
+            let options = access_options.context("missing OAuth access options")?;
+            let access =
+                store.access_with_options(now, &budget, &options, |previous, timeout| {
+                    if options.proxy {
+                        provider.refresh_with_timeout_for_proxy(previous, timeout)
+                    } else {
+                        provider.refresh_with_timeout(previous, timeout)
+                    }
+                })?;
             let mut stdout = std::io::stdout().lock();
             if raw {
                 writeln!(stdout, "{}", access.access_token.0)?;
@@ -663,6 +705,22 @@ fn verify_local_target(target: &Target) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn access_digest_requires_exactly_64_ascii_hex_characters() {
+        assert_eq!(parse_access_sha256(&"aB".repeat(32)).unwrap(), [0xab; 32]);
+        for invalid in [
+            "a".repeat(63),
+            "a".repeat(65),
+            "g".repeat(64),
+            "é".repeat(32),
+        ] {
+            assert_eq!(
+                parse_access_sha256(&invalid).unwrap_err().to_string(),
+                "--refresh-if-access-sha256 requires exactly 64 ASCII hex characters"
+            );
+        }
+    }
 
     #[test]
     fn google_client_files_are_bounded_and_validated() {
