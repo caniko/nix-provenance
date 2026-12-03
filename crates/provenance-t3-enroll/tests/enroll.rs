@@ -6,7 +6,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use provenance_t3_enroll::{Config, ImportSummary, Summary, load_manifest, run};
+use provenance_t3_enroll::{
+    ClientPairOptions, Config, ImportSummary, RevokeTarget, Summary, list_client_sessions,
+    load_manifest, pair_client, revoke_client_sessions, run,
+};
 use serde_json::{Value, json};
 
 fn config(attempts: u32) -> Config {
@@ -2340,4 +2343,342 @@ fn retries_desktop_import_with_the_same_private_document_and_bounds_it() {
         !Path::new(&import_path).exists(),
         "a timed-out import left the private document behind"
     );
+}
+
+fn fake_qrencode(root: &Path) -> (PathBuf, PathBuf) {
+    let state = root.join("qrencode-state");
+    fs::create_dir_all(&state).unwrap();
+    let script = root.join("fake-qrencode");
+    write_file(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+set -eu
+state={}
+count=0
+if [ -f "$state/count" ]; then
+  count=$(cat "$state/count")
+fi
+count=$((count + 1))
+printf '%s' "$count" > "$state/count"
+printf '%s\n' "$*" > "$state/argv-$count"
+cat > "$state/stdin-$count"
+printf 'QR[%s]\n' "$count"
+"#,
+            quote(&state)
+        ),
+        0o700,
+    );
+    (script, state)
+}
+
+fn fake_client_t3(root: &Path, bad_origin: bool) -> (PathBuf, PathBuf) {
+    let state = root.join("client-t3-state");
+    fs::create_dir_all(&state).unwrap();
+    let script = root.join("fake-client-t3");
+    let override_origin = if bad_origin {
+        "https://evil.example.test"
+    } else {
+        ""
+    };
+    write_file(
+        &script,
+        &format!(
+            r#"#!/bin/sh
+set -eu
+state={}
+override_origin={}
+if [ "${{1:-}}" = "environment" ] && [ "${{2:-}}" = "describe" ]; then
+  printf '{{"environmentId":"env_atlas","label":"atlas"}}\n'
+  exit 0
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "pairing" ] && [ "${{3:-}}" = "create" ]; then
+  base_url=""
+  label=""
+  ttl=""
+  shift 3
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --base-url) base_url="$2"; shift 2 ;;
+      --label) label="$2"; shift 2 ;;
+      --ttl) ttl="$2"; shift 2 ;;
+      --base-dir) shift 2 ;;
+      --json) shift ;;
+      *) shift ;;
+    esac
+  done
+  count=0
+  if [ -f "$state/pair-count" ]; then
+    count=$(cat "$state/pair-count")
+  fi
+  count=$((count + 1))
+  printf '%s' "$count" > "$state/pair-count"
+  printf '%s|%s|%s\n' "$base_url" "$label" "$ttl" >> "$state/pair-log"
+  target="${{override_origin:-$base_url}}"
+  printf '{{"id":"pair-%s","credential":"tok-%s","label":"%s","expiresAt":"2026-12-03T10:00:00Z","pairUrl":"%s/pair#token=tok-%s"}}\n' \
+    "$count" "$count" "$label" "$target" "$count"
+  exit 0
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "session" ] && [ "${{3:-}}" = "list" ]; then
+  printf '[{{"sessionId":"sess-managed","subject":"provenance-t3-enroll:can:env_atlas:bearer","client":{{"label":"can-phone","deviceType":"desktop"}},"issuedAt":"2026-12-03T08:00:00Z","expiresAt":"2027-01-02T08:00:00Z"}},{{"sessionId":"sess-phone-1","subject":"client:phone-1","client":{{"label":"can-phone","deviceType":"mobile"}},"issuedAt":"2026-12-03T09:00:00Z","expiresAt":"2027-01-02T09:00:00Z"}},{{"sessionId":"sess-tablet","subject":"client:tablet","client":{{"label":"can-tablet","deviceType":"mobile"}},"issuedAt":"2026-12-03T09:05:00Z","expiresAt":"2027-01-02T09:05:00Z"}}]\n'
+  exit 0
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "session" ] && [ "${{3:-}}" = "revoke" ]; then
+  printf '%s\n' "$4" >> "$state/revoked"
+  exit 0
+fi
+exit 2
+"#,
+            quote(&state),
+            shell(override_origin),
+        ),
+        0o700,
+    );
+    (script, state)
+}
+
+#[test]
+fn pair_client_walks_lan_and_vpn_routes_via_stdin_qr_and_manages_sessions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t3, t3_state) = fake_client_t3(dir.path(), false);
+    let (qrencode, qr_state) = fake_qrencode(dir.path());
+    let base_dir = base_dir_for(&t3);
+    let manifest_path = manifest_file(
+        dir.path(),
+        &json!({
+            "user": current_user(),
+            "baseDir": base_dir.to_string_lossy(),
+            "t3": t3.to_string_lossy(),
+            "peers": [{
+                "access": "approval-required",
+                "urls": [
+                    "http://127.0.0.1:3784",
+                    "https://m3-atlas-can.lan.candee.baby",
+                    "https://m3-atlas-can.vpn.candee.baby",
+                ],
+                "owner": {
+                    "host": "localhost",
+                    "t3": t3.to_string_lossy(),
+                    "baseDir": base_dir.to_string_lossy(),
+                },
+            }],
+        }),
+    );
+    let manifest = load_manifest(&manifest_path).unwrap();
+
+    // Multi-route pairing skips loopback, prompts between LAN and VPN, pipes URL on stdin without newline.
+    let mut input = std::io::Cursor::new(b"\n".as_slice());
+    let mut output = Vec::new();
+    let summary = pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "can-phone".to_owned(),
+            peer: None,
+            route: None,
+            ttl: "10m".to_owned(),
+            qrencode: qrencode.clone(),
+            show_url: false,
+            require_tty: false,
+        },
+        &mut input,
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(summary.environment_id, "env_atlas");
+    assert_eq!(summary.environment_label, "atlas");
+    assert_eq!(summary.routes.len(), 2);
+    assert_eq!(
+        summary.routes[0].origin,
+        "https://m3-atlas-can.lan.candee.baby"
+    );
+    assert_eq!(
+        summary.routes[1].origin,
+        "https://m3-atlas-can.vpn.candee.baby"
+    );
+
+    let rendered = String::from_utf8(output).unwrap();
+    assert!(rendered.contains("scan in Add environment"), "{rendered}");
+    assert!(rendered.contains("Add route, then scan"), "{rendered}");
+    assert!(
+        !rendered.contains("tok-1") && !rendered.contains("tok-2"),
+        "raw token must not print when show_url is false: {rendered}"
+    );
+    assert_eq!(
+        fs::read_to_string(qr_state.join("argv-1")).unwrap().trim(),
+        "-t ansiutf8"
+    );
+    assert_eq!(
+        fs::read_to_string(qr_state.join("stdin-1")).unwrap(),
+        "https://m3-atlas-can.lan.candee.baby/pair#token=tok-1"
+    );
+    assert_eq!(
+        fs::read_to_string(qr_state.join("stdin-2")).unwrap(),
+        "https://m3-atlas-can.vpn.candee.baby/pair#token=tok-2"
+    );
+
+    // Early EOF stops before minting route 2.
+    let mut eof_input = std::io::Cursor::new(b"".as_slice());
+    let mut eof_output = Vec::new();
+    let partial = pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "can-phone".to_owned(),
+            peer: None,
+            route: None,
+            ttl: "5m".to_owned(),
+            qrencode: qrencode.clone(),
+            show_url: false,
+            require_tty: false,
+        },
+        &mut eof_input,
+        &mut eof_output,
+    )
+    .unwrap();
+    assert_eq!(partial.routes.len(), 1);
+    assert_eq!(
+        fs::read_to_string(t3_state.join("pair-count")).unwrap(),
+        "3"
+    );
+
+    // Explicit --route 2 mints only the VPN route.
+    let mut single_input = std::io::Cursor::new(b"".as_slice());
+    let mut single_output = Vec::new();
+    let single = pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "can-phone".to_owned(),
+            peer: Some("atlas".to_owned()),
+            route: Some(2),
+            ttl: "5m".to_owned(),
+            qrencode,
+            show_url: true,
+            require_tty: false,
+        },
+        &mut single_input,
+        &mut single_output,
+    )
+    .unwrap();
+    assert_eq!(single.routes.len(), 1);
+    assert_eq!(
+        single.routes[0].origin,
+        "https://m3-atlas-can.vpn.candee.baby"
+    );
+    assert!(
+        String::from_utf8(single_output)
+            .unwrap()
+            .contains("https://m3-atlas-can.vpn.candee.baby/pair#token=tok-4")
+    );
+
+    // Session listing marks managed vs client sessions, and label revocation skips managed sessions.
+    let sessions = list_client_sessions(&manifest, &config(1), None).unwrap();
+    assert_eq!(sessions.len(), 3);
+    assert!(sessions[0].managed);
+    assert!(!sessions[1].managed);
+
+    let revoked = revoke_client_sessions(
+        &manifest,
+        &config(1),
+        None,
+        &RevokeTarget::Label("can-phone".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(revoked, vec!["sess-phone-1"]);
+    let revoked_id = revoke_client_sessions(
+        &manifest,
+        &config(1),
+        None,
+        &RevokeTarget::SessionId("sess-tablet".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(revoked_id, vec!["sess-tablet"]);
+    assert_eq!(
+        fs::read_to_string(t3_state.join("revoked")).unwrap(),
+        "sess-phone-1\nsess-tablet\n"
+    );
+}
+
+#[test]
+fn pair_client_rejects_bad_origin_invalid_inputs_and_manual_peers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (t3, _) = fake_client_t3(dir.path(), true);
+    let (qrencode, qr_state) = fake_qrencode(dir.path());
+    let base_dir = base_dir_for(&t3);
+    let manifest_path = manifest_file(
+        dir.path(),
+        &json!({
+            "user": current_user(),
+            "baseDir": base_dir.to_string_lossy(),
+            "t3": t3.to_string_lossy(),
+            "peers": [{
+                "access": "approval-required",
+                "urls": ["https://m3-atlas-can.lan.candee.baby"],
+                "owner": {
+                    "host": "localhost",
+                    "t3": t3.to_string_lossy(),
+                    "baseDir": base_dir.to_string_lossy(),
+                },
+            }],
+        }),
+    );
+    let manifest = load_manifest(&manifest_path).unwrap();
+
+    // Wrong-origin pairUrl is rejected before qrencode is ever invoked.
+    let mut input = std::io::Cursor::new(b"".as_slice());
+    let mut output = Vec::new();
+    let err = pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "can-phone".to_owned(),
+            qrencode: qrencode.clone(),
+            require_tty: false,
+            ..Default::default()
+        },
+        &mut input,
+        &mut output,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("did not match expected origin"),
+        "{err}"
+    );
+    assert!(!qr_state.join("count").exists());
+
+    // Invalid label & TTL fail before spawning.
+    for bad_label in ["", "   ", "-flag", "bad\nlabel"] {
+        let err = pair_client(
+            &manifest,
+            &config(1),
+            &ClientPairOptions {
+                label: bad_label.to_owned(),
+                qrencode: qrencode.clone(),
+                require_tty: false,
+                ..Default::default()
+            },
+            &mut input,
+            &mut output,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("client label"), "{err}");
+    }
+    for bad_ttl in ["", "0m", "5x", "-5m", "5"] {
+        let err = pair_client(
+            &manifest,
+            &config(1),
+            &ClientPairOptions {
+                label: "can-phone".to_owned(),
+                ttl: bad_ttl.to_owned(),
+                qrencode: qrencode.clone(),
+                require_tty: false,
+                ..Default::default()
+            },
+            &mut input,
+            &mut output,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("pairing TTL"), "{err}");
+    }
 }

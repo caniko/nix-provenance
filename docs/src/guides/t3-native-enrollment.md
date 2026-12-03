@@ -290,6 +290,65 @@ exchange is never retried with a possibly consumed code.
 Canix remains policy-only: it declares fleet membership, user, endpoints,
 routing, and build; provenance owns owner discovery and native minting.
 
+## Home Manager module and interactive client pairing
+
+For user-scoped Home Manager installations (such as per-user M3 Code services),
+import `inputs.nix-provenance.homeModules.t3Enrollment` and declare
+`nix-provenance.t3Enrollment` with the same peer schema. Setting
+`wrapperName = "m3-enroll"` installs a convenience wrapper with
+`PROVENANCE_T3_ENROLL_MANIFEST` pre-bound to the rendered non-secret manifest:
+
+```nix
+{inputs, ...}: {
+  imports = [inputs.nix-provenance.homeModules.t3Enrollment];
+
+  nix-provenance.t3Enrollment = {
+    enable = true;
+    baseDir = "/home/alice/.local/share/m3code-native";
+    t3 = "/etc/profiles/per-user/alice/bin/m3";
+    wrapperName = "m3-enroll";
+    peers = [
+      {
+        access = "approval-required";
+        urls = [
+          "https://m3-atlas-alice.lan.example"
+          "https://m3-atlas-alice.vpn.example"
+        ];
+        owner = {
+          host = "atlas";
+          t3 = "/etc/profiles/per-user/alice/bin/m3";
+          baseDir = "/home/alice/.local/share/m3code-native";
+        };
+      }
+    ];
+  };
+}
+```
+
+To pair a phone or tablet across all declared non-loopback routes in priority
+order (for example LAN first, then VPN), run in an interactive terminal:
+
+```sh
+m3-enroll pair-client --label alice-phone
+```
+
+`pair-client` requires an interactive TTY, verifies the environment identity
+through its owner executor, mints one-time `5m` pairing tokens via
+`auth pairing create --base-url`, verifies the returned origin matches the
+declared URL, pipes the pairing URL to `qrencode -t ansiutf8` on stdin (never
+argv or logs), and pauses between routes so the first QR can be scanned in
+**Add environment** and subsequent routes in **Add route**.
+
+Inspect or revoke paired client sessions on the same declared environment:
+
+```sh
+m3-enroll client-sessions
+m3-enroll revoke-client --label alice-phone
+m3-enroll revoke-client --session-id SESSION_ID
+```
+
+Label-based revocation skips `provenance-t3-enroll:*` managed desktop sessions.
+
 ## Qualification boundary
 
 Fake `t3`, SSH, and desktop adapters test trust and input boundaries, private

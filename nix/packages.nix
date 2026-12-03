@@ -175,8 +175,12 @@ in {
     provenance-t3-enroll = craneLib.buildPackage (t3EnrollArgs
       // {
         cargoArtifacts = t3EnrollDeps;
+        nativeBuildInputs = t3EnrollArgs.nativeBuildInputs ++ [pkgs.makeWrapper];
+        postInstall = ''
+          wrapProgram $out/bin/provenance-t3-enroll --prefix PATH : ${lib.makeBinPath [pkgs.qrencode]}
+        '';
         meta = {
-          description = "Native T3 Code environment enrollment for one existing Unix user";
+          description = "Native T3/M3 Code environment and client enrollment for one existing Unix user";
           mainProgram = "provenance-t3-enroll";
           license = with lib.licenses; [mit asl20];
           platforms = lib.platforms.linux;

@@ -717,6 +717,7 @@ in
           ! grep -Fq 'super-secret-token' ${result.manifestFile}
           touch $out
         '';
+    t3-enrollment-home-module-eval = import ./modules/test/t3-enrollment-home-eval.nix {inherit pkgs;};
     lib-helpers-eval = import ./modules/test/lib-helpers-eval.nix {inherit pkgs self;};
     claude-code-home-module-eval = assert (import ./modules/test/claude-code-home-eval.nix {inherit pkgs;}).pass;
       pkgs.writeText "claude-code-home-module-eval" "ok";

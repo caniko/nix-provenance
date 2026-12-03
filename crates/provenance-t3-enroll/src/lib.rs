@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -208,6 +208,71 @@ pub struct ImportSummary {
     pub credentials: usize,
 }
 
+#[derive(Clone, Debug)]
+pub struct ClientPairOptions {
+    /// Human-readable client label stored with the pairing token and session.
+    pub label: String,
+    /// Optional peer selector (owner host, environment id, or discovered label).
+    /// Defaults to the local owner peer when present, or the sole peer.
+    pub peer: Option<String>,
+    /// Optional 1-based route index among the peer's non-loopback client URLs.
+    /// When omitted, walks all client-reachable routes in declared order.
+    pub route: Option<usize>,
+    /// Pairing token TTL (for example `5m`, `15m`, `1h`).
+    pub ttl: String,
+    /// `qrencode` command or absolute path.
+    pub qrencode: PathBuf,
+    /// Print the raw pairing URL beneath the QR code on the interactive terminal.
+    pub show_url: bool,
+    /// Enforce an interactive stdout terminal so pairing credentials are never piped.
+    pub require_tty: bool,
+}
+
+impl Default for ClientPairOptions {
+    fn default() -> Self {
+        Self {
+            label: String::new(),
+            peer: None,
+            route: None,
+            ttl: "5m".to_owned(),
+            qrencode: PathBuf::from("qrencode"),
+            show_url: false,
+            require_tty: true,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClientPairRouteOutcome {
+    pub origin: String,
+    pub expires_at: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClientPairSummary {
+    pub environment_id: String,
+    pub environment_label: String,
+    pub label: String,
+    pub routes: Vec<ClientPairRouteOutcome>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClientSession {
+    pub session_id: String,
+    pub subject: String,
+    pub label: Option<String>,
+    pub device_type: Option<String>,
+    pub created_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub managed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RevokeTarget {
+    SessionId(String),
+    Label(String),
+}
+
 pub fn load_manifest(path: &Path) -> Result<Manifest> {
     let file = File::open(path)
         .with_context(|| format!("reading enrollment manifest {}", path.display()))?;
@@ -351,6 +416,188 @@ pub fn run(manifest: &Manifest, config: &Config) -> Result<Summary> {
         peers: outcomes,
         imported,
     })
+}
+
+/// Pair an interactive client (such as a phone or tablet) against one declared
+/// environment's non-loopback routes in declared priority order (for example,
+/// LAN first and VPN second).
+///
+/// One-time pairing URLs are held in zeroizing memory and piped to `qrencode`
+/// on stdin so credentials never enter argv, environment variables, or logs.
+pub fn pair_client<R: BufRead, W: Write>(
+    manifest: &Manifest,
+    config: &Config,
+    options: &ClientPairOptions,
+    stdin: &mut R,
+    stdout: &mut W,
+) -> Result<ClientPairSummary> {
+    if options.require_tty && !io::stdout().is_terminal() {
+        bail!(
+            "client pairing displays one-time credentials as QR codes; run it in an interactive terminal"
+        );
+    }
+    let label = validate_client_label(&options.label)?;
+    let ttl = validate_ttl(&options.ttl)?;
+    validate_command(&options.qrencode, "qrencode command")?;
+    let target = resolve_client_peer(manifest, config, options.peer.as_deref())?;
+
+    let client_urls: Vec<&str> = target
+        .urls
+        .iter()
+        .filter(|raw| {
+            Origin::parse(raw)
+                .map(|origin| !origin.is_loopback())
+                .unwrap_or(false)
+        })
+        .map(String::as_str)
+        .collect();
+    ensure!(
+        !client_urls.is_empty(),
+        "peer `{}` declares no non-loopback client URLs",
+        target.resolved.label
+    );
+
+    let selected: Vec<(usize, &str)> = match options.route {
+        Some(route_index) => {
+            ensure!(
+                route_index >= 1 && route_index <= client_urls.len(),
+                "route {route_index} is out of range (1..={})",
+                client_urls.len()
+            );
+            vec![(route_index, client_urls[route_index - 1])]
+        }
+        None => client_urls
+            .iter()
+            .enumerate()
+            .map(|(index, url)| (index + 1, *url))
+            .collect(),
+    };
+    let total = client_urls.len();
+    let mut outcomes = Vec::with_capacity(selected.len());
+
+    for (step, (route_index, origin)) in selected.iter().enumerate() {
+        if step > 0 {
+            writeln!(
+                stdout,
+                "Press Enter to mint the next route ({route_index}/{total}: {origin}), or Ctrl-C / EOF to stop:"
+            )
+            .context("writing interactive prompt")?;
+            stdout.flush().context("flushing interactive prompt")?;
+            let mut line = String::new();
+            let read = stdin
+                .read_line(&mut line)
+                .context("reading interactive confirmation")?;
+            if read == 0 {
+                break;
+            }
+        }
+
+        let minted =
+            mint_client_pairing_url(&target.owner, &manifest.user, origin, label, ttl, config)?;
+        let qr = render_qr_code(&options.qrencode, &minted.pair_url, config.command_timeout)?;
+
+        if *route_index == 1 {
+            writeln!(
+                stdout,
+                "\n[{route_index}/{total}] {} ({origin}) — scan in Add environment:\n",
+                target.resolved.label
+            )
+            .context("writing pairing header")?;
+        } else {
+            writeln!(
+                stdout,
+                "\n[{route_index}/{total}] {} ({origin}) — open Settings -> Environments -> {} -> Edit -> Add route, then scan:\n",
+                target.resolved.label, target.resolved.label
+            )
+            .context("writing pairing header")?;
+        }
+        stdout.write_all(&qr).context("writing QR code")?;
+        if options.show_url {
+            writeln!(stdout, "Pair URL: {}", minted.pair_url.expose())
+                .context("writing pairing URL")?;
+        }
+        if let Some(expires_at) = &minted.expires_at {
+            writeln!(stdout, "Expires at: {expires_at}").context("writing expiry")?;
+        }
+        writeln!(stdout, "Clear your terminal after scanning.")
+            .context("writing terminal notice")?;
+        stdout.flush().context("flushing pairing output")?;
+
+        outcomes.push(ClientPairRouteOutcome {
+            origin: (*origin).to_owned(),
+            expires_at: minted.expires_at,
+        });
+    }
+
+    Ok(ClientPairSummary {
+        environment_id: target.resolved.environment_id,
+        environment_label: target.resolved.label,
+        label: label.to_owned(),
+        routes: outcomes,
+    })
+}
+
+/// List active client sessions on one declared environment (no secret tokens).
+pub fn list_client_sessions(
+    manifest: &Manifest,
+    config: &Config,
+    peer: Option<&str>,
+) -> Result<Vec<ClientSession>> {
+    let target = resolve_client_peer(manifest, config, peer)?;
+    let sessions = list_all_sessions(&target.owner, &manifest.user, config)?;
+    Ok(sessions
+        .into_iter()
+        .map(|entry| {
+            let managed = entry.subject.starts_with("provenance-t3-enroll:");
+            ClientSession {
+                session_id: entry.session_id,
+                subject: entry.subject,
+                label: entry.client.label,
+                device_type: entry.client.device_type,
+                created_at: entry.issued_at,
+                expires_at: entry.expires_at,
+                managed,
+            }
+        })
+        .collect())
+}
+
+/// Revoke client sessions on one declared environment by exact session id or by
+/// client label. Label revocation skips `provenance-t3-enroll:*` managed desktop
+/// sessions.
+pub fn revoke_client_sessions(
+    manifest: &Manifest,
+    config: &Config,
+    peer: Option<&str>,
+    revoke: &RevokeTarget,
+) -> Result<Vec<String>> {
+    let target = resolve_client_peer(manifest, config, peer)?;
+    let session_ids = match revoke {
+        RevokeTarget::SessionId(id) => {
+            let id = id.trim();
+            ensure!(
+                !id.is_empty() && !id.chars().any(char::is_control) && !id.starts_with('-'),
+                "session id is invalid"
+            );
+            vec![id.to_owned()]
+        }
+        RevokeTarget::Label(raw_label) => {
+            let label = validate_client_label(raw_label)?;
+            let sessions = list_all_sessions(&target.owner, &manifest.user, config)?;
+            sessions
+                .into_iter()
+                .filter(|entry| {
+                    !entry.subject.starts_with("provenance-t3-enroll:")
+                        && entry.client.label.as_deref() == Some(label)
+                })
+                .map(|entry| entry.session_id)
+                .collect()
+        }
+    };
+    for session_id in &session_ids {
+        revoke_session(&target.owner, &manifest.user, session_id, config)?;
+    }
+    Ok(session_ids)
 }
 
 // Manifest validation ------------------------------------------------------
@@ -888,6 +1135,261 @@ struct PairingCreated {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ClientPairingCreated {
+    credential: String,
+    pair_url: Option<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
+}
+
+struct MintedClientPairing {
+    pair_url: Secret,
+    expires_at: Option<String>,
+}
+
+struct ResolvedClientPeer {
+    owner: OwnerTarget,
+    resolved: ResolvedEnvironment,
+    urls: Vec<String>,
+}
+
+fn validate_client_label(raw: &str) -> Result<&str> {
+    let label = raw.trim();
+    ensure!(!label.is_empty(), "client label cannot be empty");
+    ensure!(label.len() <= 128, "client label is longer than 128 bytes");
+    ensure!(
+        !label.starts_with('-'),
+        "client label must not start with `-`"
+    );
+    ensure!(
+        !label.chars().any(char::is_control),
+        "client label contains control characters"
+    );
+    Ok(label)
+}
+
+fn validate_ttl(raw: &str) -> Result<&str> {
+    let ttl = raw.trim();
+    ensure!(
+        ttl.len() >= 2 && ttl.len() <= 16,
+        "pairing TTL `{ttl}` must be a duration such as `5m`, `15m`, or `1h`"
+    );
+    let (digits, unit) = ttl.split_at(ttl.len() - 1);
+    ensure!(
+        matches!(unit, "s" | "m" | "h" | "d")
+            && !digits.is_empty()
+            && !digits.starts_with('0')
+            && digits.bytes().all(|b| b.is_ascii_digit()),
+        "pairing TTL `{ttl}` must be a positive integer followed by s, m, h, or d"
+    );
+    Ok(ttl)
+}
+
+fn resolve_client_peer(
+    manifest: &Manifest,
+    config: &Config,
+    selector: Option<&str>,
+) -> Result<ResolvedClientPeer> {
+    let user = current_user()?;
+    ensure!(
+        manifest.user == user,
+        "manifest user `{}` is not the effective user `{}`",
+        manifest.user,
+        user
+    );
+    validate_local_state_dir(&manifest.base_dir, "manifest base directory")?;
+    validate_command(&manifest.t3, "t3 command")?;
+    let declarations = validate_peers(manifest)?;
+    ensure!(
+        !declarations.is_empty(),
+        "manifest declares no environments"
+    );
+    for declaration in &declarations {
+        if let Some(OwnerTarget::Local { base_dir, .. }) = &declaration.owner {
+            ensure!(
+                base_dir == &manifest.base_dir,
+                "local owner baseDir must equal the manifest baseDir"
+            );
+        }
+    }
+
+    let select_index = |index: usize| -> Result<ResolvedClientPeer> {
+        let declaration = &declarations[index];
+        let owner = declaration.owner.as_ref().with_context(|| {
+            let name = declaration
+                .expected_environment_id
+                .as_deref()
+                .unwrap_or("<peer>");
+            format!(
+                "peer `{name}` has no owner executor; client pairing and session management require an owner executor"
+            )
+        })?;
+        let resolved = resolve_owner_environment(
+            owner,
+            &manifest.user,
+            declaration.expected_environment_id.as_deref(),
+            config,
+        )?;
+        Ok(ResolvedClientPeer {
+            owner: owner.clone(),
+            resolved,
+            urls: declaration.urls.clone(),
+        })
+    };
+
+    if let Some(raw_selector) = selector {
+        let selector = raw_selector.trim();
+        ensure!(!selector.is_empty(), "peer selector cannot be empty");
+        ensure!(
+            !selector.chars().any(char::is_control),
+            "peer selector contains control characters"
+        );
+        let static_matches: Vec<usize> = manifest
+            .peers
+            .iter()
+            .zip(&declarations)
+            .enumerate()
+            .filter_map(|(index, (peer, declaration))| {
+                let host_matches = peer
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.host.eq_ignore_ascii_case(selector));
+                let id_matches = declaration.expected_environment_id.as_deref() == Some(selector);
+                (host_matches || id_matches).then_some(index)
+            })
+            .collect();
+        if static_matches.len() == 1 {
+            return select_index(static_matches[0]);
+        }
+        ensure!(
+            static_matches.is_empty(),
+            "peer selector `{selector}` matched multiple declared peers"
+        );
+
+        let mut dynamic_matches = Vec::new();
+        for (index, declaration) in declarations.iter().enumerate() {
+            if declaration.owner.is_none() {
+                continue;
+            }
+            if let Ok(candidate) = select_index(index)
+                && (candidate.resolved.label.eq_ignore_ascii_case(selector)
+                    || candidate.resolved.environment_id == selector)
+            {
+                dynamic_matches.push(candidate);
+            }
+        }
+        ensure!(
+            dynamic_matches.len() <= 1,
+            "peer selector `{selector}` matched multiple environments"
+        );
+        return dynamic_matches
+            .pop()
+            .with_context(|| format!("no declared environment matched `{selector}`"));
+    }
+
+    let local_indices: Vec<usize> = declarations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, declaration)| {
+            matches!(declaration.owner, Some(OwnerTarget::Local { .. })).then_some(index)
+        })
+        .collect();
+    if local_indices.len() == 1 {
+        return select_index(local_indices[0]);
+    }
+    if declarations.len() == 1 {
+        return select_index(0);
+    }
+    let choices: Vec<String> = manifest
+        .peers
+        .iter()
+        .filter_map(|peer| {
+            peer.owner
+                .as_ref()
+                .map(|owner| owner.host.clone())
+                .or_else(|| peer.environment_id.clone())
+        })
+        .collect();
+    bail!(
+        "multiple environments declared; select one with --peer ({})",
+        choices.join(", ")
+    );
+}
+
+fn mint_client_pairing_url(
+    target: &OwnerTarget,
+    user: &str,
+    base_url: &str,
+    label: &str,
+    ttl: &str,
+    config: &Config,
+) -> Result<MintedClientPairing> {
+    let origin = Origin::parse(base_url).context("client pairing base URL")?;
+    origin.ensure_credential_safe()?;
+    let canonical_origin = origin.to_string();
+    let args = vec![
+        "auth".to_owned(),
+        "pairing".to_owned(),
+        "create".to_owned(),
+        "--json".to_owned(),
+        "--base-url".to_owned(),
+        canonical_origin.clone(),
+        "--label".to_owned(),
+        label.to_owned(),
+        "--ttl".to_owned(),
+        ttl.to_owned(),
+        "--base-dir".to_owned(),
+        target.base_dir_arg()?.to_owned(),
+    ];
+    let bytes = Zeroizing::new(target.run_native(&args, user, config)?);
+    let mut parsed: ClientPairingCreated = serde_json::from_slice(bytes.as_slice())
+        .map_err(|_| anyhow::anyhow!("native pairing create output was invalid"))?;
+    let credential_invalid =
+        parsed.credential.is_empty() || parsed.credential.chars().any(char::is_control);
+    parsed.credential.zeroize();
+    if credential_invalid {
+        if let Some(url) = &mut parsed.pair_url {
+            url.zeroize();
+        }
+        bail!("native pairing credential is empty or contains control characters");
+    }
+    let mut pair_url = parsed
+        .pair_url
+        .context("native pairing create output omitted pairUrl")?;
+    let expected_prefix = format!("{canonical_origin}/pair#token=");
+    if pair_url.is_empty()
+        || pair_url.chars().any(char::is_control)
+        || !pair_url.starts_with(&expected_prefix)
+    {
+        pair_url.zeroize();
+        bail!("native pairing URL did not match expected origin `{canonical_origin}`");
+    }
+    Ok(MintedClientPairing {
+        pair_url: Secret(pair_url),
+        expires_at: parsed.expires_at,
+    })
+}
+
+fn render_qr_code(
+    qrencode: &Path,
+    payload: &Secret,
+    timeout: Duration,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let mut command = Command::new(qrencode);
+    command.args(["-t", "ansiutf8"]);
+    let bytes = run_bounded_with_stdin(
+        &mut command,
+        Some(payload),
+        false,
+        true,
+        timeout,
+        "qrencode",
+    )?;
+    Ok(Zeroizing::new(bytes))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SessionIssued {
     token: String,
     session_id: String,
@@ -899,11 +1401,18 @@ struct SessionListEntry {
     session_id: String,
     subject: String,
     client: SessionClient,
+    #[serde(default)]
+    issued_at: Option<String>,
+    #[serde(default)]
+    expires_at: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SessionClient {
     label: Option<String>,
+    #[serde(default)]
+    device_type: Option<String>,
 }
 
 #[derive(Clone)]
@@ -930,12 +1439,11 @@ fn managed_markers(peer: &Peer, environment_id: &str, user: &str) -> Vec<String>
     markers
 }
 
-fn list_managed_sessions(
+fn list_all_sessions(
     owner: &OwnerTarget,
     user: &str,
-    markers: &[String],
     config: &Config,
-) -> Result<Vec<String>> {
+) -> Result<Vec<SessionListEntry>> {
     let args = vec![
         "auth".to_owned(),
         "session".to_owned(),
@@ -945,8 +1453,17 @@ fn list_managed_sessions(
         owner.base_dir_arg()?.to_owned(),
     ];
     let bytes = Zeroizing::new(owner.run_native(&args, user, config)?);
-    let sessions: Vec<SessionListEntry> = serde_json::from_slice(bytes.as_slice())
-        .map_err(|_| anyhow::anyhow!("native auth session list output was invalid"))?;
+    serde_json::from_slice(bytes.as_slice())
+        .map_err(|_| anyhow::anyhow!("native auth session list output was invalid"))
+}
+
+fn list_managed_sessions(
+    owner: &OwnerTarget,
+    user: &str,
+    markers: &[String],
+    config: &Config,
+) -> Result<Vec<String>> {
+    let sessions = list_all_sessions(owner, user, config)?;
     Ok(sessions
         .into_iter()
         .filter(|session| {
@@ -1952,6 +2469,17 @@ fn run_bounded(
     timeout: Duration,
     label: &str,
 ) -> Result<Vec<u8>> {
+    run_bounded_with_stdin(command, stdin, true, capture, timeout, label)
+}
+
+fn run_bounded_with_stdin(
+    command: &mut Command,
+    stdin: Option<&Secret>,
+    append_newline: bool,
+    capture: bool,
+    timeout: Duration,
+    label: &str,
+) -> Result<Vec<u8>> {
     command
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -1970,9 +2498,12 @@ fn run_bounded(
         .with_context(|| format!("running {label}"))?;
     let pid = child.id();
     let input = stdin.map(|secret| {
-        let mut bytes = Vec::with_capacity(secret.expose().len() + 1);
+        let extra = usize::from(append_newline);
+        let mut bytes = Vec::with_capacity(secret.expose().len() + extra);
         bytes.extend_from_slice(secret.expose().as_bytes());
-        bytes.push(b'\n');
+        if append_newline {
+            bytes.push(b'\n');
+        }
         Zeroizing::new(bytes)
     });
     let mut input_offset = 0;

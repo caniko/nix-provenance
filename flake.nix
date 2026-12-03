@@ -221,6 +221,7 @@
             proton-vpn-auth
             provenance-oauth
             provenance-rbw
+            provenance-t3-enroll
             rauthy-state-render
             stalwart-oauth-bootstrap
             tuwunel-provision
@@ -289,6 +290,7 @@
         fj = import ./nix/modules/home/fj.nix {inherit self;};
         stalwart-oauth-bootstrap = import ./nix/modules/home/stalwart-oauth-bootstrap.nix {inherit self;};
         github = import ./nix/modules/home/github.nix {inherit self;};
+        t3Enrollment = import ./nix/modules/home/t3-enrollment.nix {inherit self;};
         antigravity = {
           key = "nix-provenance#homeModules.antigravity";
           imports = [(import ./nix/modules/home/antigravity.nix {inherit self;})];
@@ -347,7 +349,7 @@
           '';
         });
       in {
-        inherit (crates.packages) identity-cli immich-provision kanidm-state-render rauthy-provision rauthy-state-render vikunja-provision forgejo-provision github-provision stalwart016-provision tuwunel-provision windmill-provision n8n-provision postiz-provision;
+        inherit (crates.packages) identity-cli immich-provision kanidm-state-render rauthy-provision rauthy-state-render vikunja-provision forgejo-provision github-provision provenance-t3-enroll stalwart016-provision tuwunel-provision windmill-provision n8n-provision postiz-provision;
         rauthy-vikunja-groups = rauthyVikunjaGroups;
       };
     };
