@@ -40,7 +40,7 @@ in {
     dovecotRestartTriggers = [marker];
   };
   system.build.mailserverRelayEval = assert builtins.all (a: a.assertion || !(lib.hasPrefix "nix-provenance.mailserver-relay" a.message)) config.assertions;
-  assert builtins.all (reject "tlsPolicy") ["none" "may" "encrypt"];
+  assert builtins.all (reject "tlsPolicy") ["none" "may" "encrypt" "verify"];
   assert builtins.all (reject "relayHost") [
     "${relay},[other.example.test]:587"
     "${relay} [other.example.test]:587"

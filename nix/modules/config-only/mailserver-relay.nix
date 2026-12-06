@@ -56,7 +56,7 @@ in {
       description = "Absolute runtime path to a relay password with no trailing whitespace, CR, LF or NUL.";
     };
     tlsPolicy = mkOption {
-      type = types.enum ["secure" "verify" "dane-only"];
+      type = types.enum ["secure" "dane-only"];
       default = "secure";
       description = "Mandatory authenticated Postfix TLS policy for the relay.";
     };
