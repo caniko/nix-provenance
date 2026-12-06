@@ -85,7 +85,12 @@ in {
       ${postmap} -q '${relay}' "hash:$map" > actual
       printf '%s\n' 'fixture: secret:with space' > expected
       cmp expected actual
-      for input in "" 'p\n' 'p\nsecond' 'p\r' 'p\0w' 'p '; do
+      printf 'secret-with-lf\n' > credentials/relay-password
+      fakeroot -- ${render} "$map"
+      ${postmap} -q '${relay}' "hash:$map" > actual
+      printf '%s\n' 'fixture:secret-with-lf' > expected
+      cmp expected actual
+      for input in "" '\n' 'p\n\n' 'p\nsecond' 'p\r' 'p\0w' 'p '; do
         printf '%b' "$input" > credentials/relay-password
         if ${render} "$map"; then
           echo 'Invalid relay password was accepted' >&2

@@ -14,7 +14,7 @@
   validCert = certHost != null && certHost != "";
   credentialDir = "/run/credentials/alps.service";
   mailUnits = ["postfix.service" "dovecot.service"];
-  acmeUnit = "acme-${certHost}.service";
+  acmeUnit = "acme-order-renew-${certHost}.service";
   optionalString = description:
     mkOption {
       type = types.nullOr types.str;

@@ -13,6 +13,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::time::{Instant, sleep_until, timeout_at};
 use zeroize::{Zeroize, Zeroizing};
 
 const MAX_FRAME: usize = 256 * 1024;
@@ -23,6 +24,7 @@ const BUSY: Failure = Failure(
     "Delta Chat is already running (accounts directory is locked)",
 );
 const TIMEOUT: Failure = Failure(4, "Delta Chat login timed out");
+const TRANSIENT_CONFIGURE: Failure = Failure(1, "Delta Chat could not connect to the mail server");
 const PENDING_MAILBOX: &str = "ui.nix-provenance.deltachat-auth.pending-mailbox";
 const INTENT_FILE: &str = ".nix-provenance-deltachat-auth-create.json";
 const INTENT_IO: Failure = Failure(1, "Cannot persist Delta Chat profile creation intent");
@@ -126,10 +128,72 @@ struct Request<P> {
 struct Response<'a> {
     jsonrpc: &'a str,
     id: u32,
-    // RawValue borrows from the zeroized wire buffer; no Value tree or error
-    // body is materialized, including if Core includes credentials in either.
+    // RawValue borrows from the zeroized wire buffer instead of materializing
+    // a Value tree that could contain credentials.
     #[serde(borrow)]
     result: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+struct ErrorResponse<'a> {
+    jsonrpc: &'a str,
+    id: u32,
+    #[serde(borrow)]
+    error: RpcError<'a>,
+}
+
+#[derive(Deserialize)]
+struct RpcError<'a> {
+    code: i32,
+    #[serde(borrow)]
+    message: &'a RawValue,
+}
+
+fn transient_configure(frame: &[u8], id: u32) -> bool {
+    // Core 2.69/yerpc expose configure errors as code -1 with a text message,
+    // not a typed cause. Unknown (including localized) diagnostics fail closed.
+    let Ok(response) = serde_json::from_slice::<ErrorResponse<'_>>(frame) else {
+        return false;
+    };
+    if response.jsonrpc != "2.0" || response.id != id || response.error.code != -1 {
+        return false;
+    }
+    let Some(message) = secret::json_string(response.error.message.get()) else {
+        return false;
+    };
+    let Some(details) = message
+        .strip_prefix("Error:\n\n“")
+        .and_then(|details| details.strip_suffix('”'))
+    else {
+        return false;
+    };
+    if details == "Could not find your mail server.\n\nPlease check your internet connection." {
+        return true;
+    }
+    let Some(attempts) =
+        details.strip_prefix("SMTP failed to connect: All connection attempts failed: ")
+    else {
+        return false;
+    };
+    // SMTP's pre-authentication connection attempts can also fail on TLS.
+    // Require every candidate to have failed at the TCP connect step.
+    attempts.split("; ").all(|attempt| {
+        let Some((address, cause)) = attempt
+            .strip_prefix("Connection to ")
+            .and_then(|attempt| attempt.split_once(' '))
+        else {
+            return false;
+        };
+        address.parse::<std::net::SocketAddr>().is_ok()
+            && matches!(
+                cause,
+                "timed out: deadline has elapsed"
+                    | "failed: Connection refused (os error 111)"
+                    | "failed: Network is unreachable (os error 101)"
+                    | "failed: No route to host (os error 113)"
+                    | "failed: Connection timed out (os error 110)"
+            )
+    })
 }
 
 impl Wire {
@@ -158,8 +222,13 @@ impl Wire {
         sent.map_err(|_| DISCONNECTED)?;
         self.read_frame().await?;
         let result = (|| {
-            let response: Response<'_> =
-                serde_json::from_slice(&self.frame).map_err(|_| Failure(1, rejected))?;
+            let response: Response<'_> = serde_json::from_slice(&self.frame).map_err(|_| {
+                if method == "add_or_update_transport" && transient_configure(&self.frame, id) {
+                    TRANSIENT_CONFIGURE
+                } else {
+                    Failure(1, rejected)
+                }
+            })?;
             if response.id != id || response.jsonrpc != "2.0" {
                 return Err(PROTOCOL);
             }
@@ -490,7 +559,35 @@ pub(super) async fn login(
     server: &Path,
     directory: &Path,
     account: &Account,
-    timeout: Duration,
+    deadline: Instant,
+    retry_attempts: u64,
+    retry_delay: Duration,
+) -> Result<()> {
+    let mut remaining = retry_attempts;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(TIMEOUT);
+        }
+        let result = login_attempt(server, directory, account, deadline).await;
+        if result != Err(TRANSIENT_CONFIGURE) || remaining <= 1 {
+            return result;
+        }
+        remaining -= 1;
+        let retry_at = Instant::now() + retry_delay;
+        if retry_at >= deadline {
+            return Err(TIMEOUT);
+        }
+        // The previous child is reaped before retrying. Core may still be
+        // running its parallel SMTP probe when it reports an IMAP failure.
+        sleep_until(retry_at).await;
+    }
+}
+
+async fn login_attempt(
+    server: &Path,
+    directory: &Path,
+    account: &Account,
+    deadline: Instant,
 ) -> Result<()> {
     let transport = Transport::new(account)?;
     let mut command = std::process::Command::new(server);
@@ -525,7 +622,7 @@ pub(super) async fn login(
         next_id: 1,
     };
     let mut diagnostic = tokio::spawn(busy_diagnostic(child.stderr.take().ok_or(DISCONNECTED)?));
-    let outcome = tokio::time::timeout(timeout, async {
+    let outcome = timeout_at(deadline, async {
         let ids = wire
             .call(
                 "get_all_account_ids",
@@ -564,6 +661,30 @@ pub(super) async fn login(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_tcp_failures_but_not_smtp_tls_or_authentication_failures() {
+        let frame = |details: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "id": 7, "jsonrpc": "2.0",
+                "error": {"code": -1, "message": format!("Error:\n\n“{details}”")}
+            }))
+            .unwrap()
+        };
+        let tcp = "SMTP failed to connect: All connection attempts failed: Connection to 127.0.0.1:465 failed: Connection refused (os error 111)";
+        assert!(transient_configure(&frame(tcp), 7));
+        assert!(!transient_configure(&frame(tcp), 8));
+        assert!(!transient_configure(
+            &frame(&format!(
+                "{tcp}; STARTTLS upgrade failed: invalid certificate"
+            )),
+            7
+        ));
+        assert!(!transient_configure(
+            &frame("SMTP failed to login: 535 Authentication failed"),
+            7
+        ));
+    }
 
     #[test]
     fn reads_all_core_socket_modes_but_only_accepts_tls_for_input() {

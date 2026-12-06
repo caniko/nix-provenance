@@ -91,7 +91,17 @@ in {
       timeoutSeconds = mkOption {
         type = types.ints.between 1 300;
         default = 60;
-        description = "Maximum duration of the entire Delta Chat RPC session.";
+        description = "Total Delta Chat login timeout, including all configuration attempts and retry delays.";
+      };
+      retryAttempts = mkOption {
+        type = types.ints.between 1 10;
+        default = 3;
+        description = "Maximum configuration attempts, including the first, for transient mail connection failures.";
+      };
+      retryDelaySeconds = mkOption {
+        type = types.ints.between 1 60;
+        default = 5;
+        description = "Delay before retrying a transient mail connection failure, within the login timeout.";
       };
     };
   };
@@ -153,6 +163,10 @@ in {
               (lib.boolToString login.strictTls)
               "--timeout-seconds"
               (toString login.timeoutSeconds)
+              "--retry-attempts"
+              (toString login.retryAttempts)
+              "--retry-delay-seconds"
+              (toString login.retryDelaySeconds)
             ]
             ++ lib.concatMap (path: ["--identity" (quote path)]) login.identityPaths
             ++ endpointArgs "imap" login.imap

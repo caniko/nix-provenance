@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Failure(u8, &'static str);
 type Result<T, E = Failure> = std::result::Result<T, E>;
 
@@ -49,6 +49,12 @@ struct Login {
     accounts_dir: Option<PathBuf>,
     #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=300))]
     timeout_seconds: u64,
+    /// Maximum configuration attempts, including the first.
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..=10))]
+    retry_attempts: u64,
+    /// Seconds to wait before retrying a transient mail connection failure.
+    #[arg(long, default_value_t = 5, value_parser = clap::value_parser!(u64).range(1..=60))]
+    retry_delay_seconds: u64,
 }
 
 fn accounts_dir(override_path: Option<PathBuf>) -> Result<PathBuf> {
@@ -81,6 +87,7 @@ fn run(operation: Operation) -> Result<()> {
         Operation::Enroll(args) => account::enroll(args),
         Operation::Validate(args) => Account::decrypt(&args).map(drop),
         Operation::Login(args) => {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(args.timeout_seconds);
             let directory = accounts_dir(args.accounts_dir)?;
             let mut account = Account::decrypt(&args.input)?;
             account.transport.apply(args.transport);
@@ -93,7 +100,9 @@ fn run(operation: Operation) -> Result<()> {
                 &args.rpc_server,
                 &directory,
                 &account,
-                Duration::from_secs(args.timeout_seconds),
+                deadline,
+                args.retry_attempts,
+                Duration::from_secs(args.retry_delay_seconds),
             ))
         }
         Operation::Capabilities => unreachable!(),

@@ -65,8 +65,8 @@ in {
     assert config.services.dovecot2.settings."protocol imap".imap_metadata;
     assert config.services.dovecot2.settings.mail_attribute."dict file".path == "%{home}/dovecot-attributes";
     assert lib.all (service: builtins.elem service unit.requires && builtins.elem service unit.after) ["postfix.service" "dovecot.service"];
-    assert config.systemd.services ? "acme-${host}";
-    assert builtins.elem "acme-${host}.service" unit.wants && builtins.elem "acme-${host}.service" unit.after;
+    assert config.systemd.services ? "acme-order-renew-${host}";
+    assert builtins.elem "acme-order-renew-${host}.service" unit.wants && builtins.elem "acme-order-renew-${host}.service" unit.after;
     assert builtins.elem "alps.service" cert.reloadServices;
     assert unit.serviceConfig.LoadCredential == ["fullchain.pem:${cert.directory}/fullchain.pem" "key.pem:${cert.directory}/key.pem"];
     assert unit.serviceConfig.ExecReload == [""] && unit.serviceConfig.UMask == "0077";

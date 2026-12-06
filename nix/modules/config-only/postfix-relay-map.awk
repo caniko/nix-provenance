@@ -5,10 +5,8 @@ BEGIN {
     ARGV[1] = ARGV[2] = ""
 }
 # postmap strips trailing ASCII whitespace from map values.
-NR == 1 && length($0) && RT == "" && $0 !~ /[\r\x00]|[[:space:]]$/ {
-    printf "%s %s:%s\n", host, user, $0
-    valid = 1
-}
+NR > 1 { exit 1 }
 END {
-    if (!valid) exit 1
+    if (NR != 1 || !length($0) || (RT != "" && RT != "\n") || $0 ~ /[\r\x00]|[[:space:]]$/) exit 1
+    printf "%s %s:%s\n", host, user, $0
 }

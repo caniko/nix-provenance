@@ -58,6 +58,15 @@
     rejected "Delta Chat login requires a .age" {login = login // {identityPaths = [path];};};
   storePath = "${pkgs.writeText "not-an-identity" ""}";
   service = enabled.systemd.user.services.deltachat-auth;
+  customRetry =
+    (evaluate {
+      login =
+        login
+        // {
+          retryAttempts = 2;
+          retryDelaySeconds = 7;
+        };
+    }).systemd.user.services.deltachat-auth;
 in
   assert builtins.all (entry: entry.assertion) enabled.assertions;
   assert rejected "Delta Chat login requires a .age" {login.enable = true;};
@@ -79,6 +88,8 @@ in
   assert lib.hasInfix "--identity \"/home/user with spaces/.ssh/100%%-fixture\"" service.Service.ExecStart;
   assert lib.hasInfix "--smtp-port 587 --smtp-security starttls" service.Service.ExecStart;
   assert lib.hasInfix "--encrypted-file %d/account.age" service.Service.ExecStart;
+  assert lib.hasInfix "--retry-attempts 3 --retry-delay-seconds 5" service.Service.ExecStart;
+  assert lib.hasInfix "--retry-attempts 2 --retry-delay-seconds 7" customRetry.Service.ExecStart;
   assert !(lib.hasInfix "--accounts-dir" service.Service.ExecStart || lib.hasInfix "--imap-" service.Service.ExecStart);
   assert service.Unit.After == ["graphical-session-pre.target" "agenix.service"];
   assert service.Unit.Requires == ["agenix.service"];

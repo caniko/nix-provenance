@@ -21,6 +21,8 @@ from pathlib import Path
 pending = 'ui.nix-provenance.deltachat-auth.pending-mailbox'
 root = Path(os.environ['DC_ACCOUNTS_PATH'])
 root.mkdir(parents=True, exist_ok=True)
+with (root / 'server-starts').open('a') as starts:
+    starts.write('start\n')
 lock = (root / 'accounts.lock').open('a')
 try:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -63,13 +65,24 @@ for line in sys.stdin:
     elif method == 'add_or_update_transport':
         i, transport = params
         assert transport['certificateChecks'] in ('strict', 'automatic')
+        p = profiles[str(i)]
+        if mode in ('transient-once', 'transient-always', 'transient-then-hang'):
+            attempts = root / 'configure-attempts'
+            first = not attempts.exists()
+            with attempts.open('a') as history:
+                history.write(f'{i}\n')
+            if first or mode == 'transient-always':
+                message = 'Error:\n\n“Could not find your mail server.\n\nPlease check your internet connection.”'
+                print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': {'code': -1, 'message': message}}), flush=True)
+                continue
+            if mode == 'transient-then-hang':
+                time.sleep(2.5)
         if mode == 'reject':
-            leak = transport['password'] + '::' + (transport.get('smtpPassword') or '')
+            leak = 'Error:\n\n“SMTP failed to login: 535 Authentication failed: ' + transport['password'] + '::' + (transport.get('smtpPassword') or '') + '”'
             # More than a pipe buffer; the adapter must drain without forwarding it.
             print((leak + '\n') * 8192, file=sys.stderr, flush=True)
             print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': {'code': -1, 'message': leak}}), flush=True)
             continue
-        p = profiles[str(i)]
         p['transport'] = transport
         p['updates'] = p.get('updates', 0) + 1
     elif method == 'set_config':
@@ -190,6 +203,17 @@ impl Fixture {
         fs::write(self.accounts.join("mode"), value).unwrap();
     }
 
+    fn server_starts(&self) -> usize {
+        fs::read_to_string(self.accounts.join("server-starts"))
+            .unwrap()
+            .lines()
+            .count()
+    }
+
+    fn configure_attempts(&self) -> String {
+        fs::read_to_string(self.accounts.join("configure-attempts")).unwrap()
+    }
+
     fn state(&self) -> Value {
         serde_json::from_slice(&fs::read(self.accounts.join("fixture-state.json")).unwrap())
             .unwrap()
@@ -302,6 +326,7 @@ fn ambiguous_profiles_are_not_changed() {
         2,
         "Multiple Delta Chat profiles",
     );
+    assert_eq!(fixture.server_starts(), 1);
     assert!(fixture.state() == before);
 }
 
@@ -339,6 +364,7 @@ fn busy_server_is_distinct_from_premature_successful_exit() {
         3,
         "accounts directory is locked",
     );
+    assert_eq!(fixture.server_starts(), 1);
     assert!(!fixture.accounts.join("fixture-state.json").exists());
     drop(lock);
     fixture.mode("startup-fail");
@@ -364,6 +390,82 @@ fn one_deadline_bounds_the_rpc_session() {
 }
 
 #[test]
+fn transient_configure_failure_retries_the_same_profile() {
+    let fixture = Fixture::new();
+    fixture.account(PASSWORD);
+    fixture.mode("transient-once");
+    check(
+        fixture
+            .login()
+            .args(["--retry-delay-seconds", "1"])
+            .output()
+            .unwrap(),
+        0,
+        "",
+    );
+    assert_eq!(fixture.configure_attempts(), "1\n1\n");
+    let state = fixture.state();
+    assert_eq!(state.as_object().unwrap().len(), 1);
+    assert_eq!(state["1"]["transport"]["addr"], MAILBOX);
+    assert!(state["1"].get(PENDING).is_none());
+}
+
+#[test]
+fn transient_configure_failures_stop_at_the_attempt_limit() {
+    let fixture = Fixture::new();
+    fixture.account(PASSWORD);
+    fixture.mode("transient-always");
+    check(
+        fixture
+            .login()
+            .args(["--retry-attempts", "2", "--retry-delay-seconds", "1"])
+            .output()
+            .unwrap(),
+        1,
+        "could not connect to the mail server",
+    );
+    assert_eq!(fixture.configure_attempts(), "1\n1\n");
+    assert_eq!(fixture.state()["1"][PENDING], MAILBOX);
+}
+
+#[test]
+fn retry_delay_must_fit_the_deadline() {
+    let fixture = Fixture::new();
+    fixture.account(PASSWORD);
+    fixture.mode("transient-always");
+    check(
+        fixture
+            .login()
+            .args(["--timeout-seconds", "2", "--retry-delay-seconds", "20"])
+            .output()
+            .unwrap(),
+        4,
+        "timed out",
+    );
+    assert_eq!(fixture.configure_attempts(), "1\n");
+    assert_eq!(fixture.server_starts(), 1);
+}
+
+#[test]
+fn in_flight_retry_uses_the_original_deadline() {
+    let fixture = Fixture::new();
+    fixture.account(PASSWORD);
+    fixture.mode("transient-then-hang");
+    let start = Instant::now();
+    check(
+        fixture
+            .login()
+            .args(["--timeout-seconds", "3", "--retry-delay-seconds", "1"])
+            .output()
+            .unwrap(),
+        4,
+        "timed out",
+    );
+    assert_eq!(fixture.configure_attempts(), "1\n1\n");
+    assert!(start.elapsed() < Duration::from_secs(8));
+}
+
+#[test]
 fn untrusted_rpc_error_and_stderr_are_redacted_and_pending_profile_reused() {
     let fixture = Fixture::new();
     fixture.account(PASSWORD);
@@ -373,6 +475,7 @@ fn untrusted_rpc_error_and_stderr_are_redacted_and_pending_profile_reused() {
         1,
         "rejected the mailbox transport",
     );
+    assert_eq!(fixture.server_starts(), 1);
     assert_eq!(fixture.state()["1"][PENDING], MAILBOX);
     fixture.mode("");
     check(fixture.login().output().unwrap(), 0, "");

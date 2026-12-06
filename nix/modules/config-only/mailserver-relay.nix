@@ -31,7 +31,7 @@
     trap '${core "rm"} -rf -- "$staging"' EXIT
     if ! LC_ALL=C ${lib.getExe pkgs.gawk} -v RS='\n' -f ${./postfix-relay-map.awk} -- \
       ${lib.escapeShellArg cfg.relayHost} ${lib.escapeShellArg cfg.username} < "$CREDENTIALS_DIRECTORY/relay-password" > "$staging/map"; then
-      echo 'Postfix relay password must be nonempty and contain no CR, LF, NUL or trailing whitespace' >&2
+      echo 'Postfix relay password must be one nonempty line with no CR, NUL or trailing whitespace other than one optional terminating LF' >&2
       exit 1
     fi
     if ! ${lib.getExe' postfix.package "postmap"} "hash:$staging/map" >/dev/null 2>&1; then
@@ -53,7 +53,7 @@ in {
     passwordFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Absolute runtime path to a relay password with no trailing whitespace, CR, LF or NUL.";
+      description = "Absolute runtime path to a nonempty single-line relay password, optionally terminated by one LF. CR, NUL and whitespace at the end of the password are not allowed.";
     };
     tlsPolicy = mkOption {
       type = types.enum ["secure" "dane-only"];
