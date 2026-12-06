@@ -16,6 +16,7 @@ members = [
   "crates/stalwart016-provision",
   "crates/stalwart-oauth-bootstrap",
   "crates/proton-vpn-auth",
+  "crates/deltachat-auth",
   "crates/tuwunel-provision",
   "crates/windmill-provision",
   "crates/n8n-provision",

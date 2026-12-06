@@ -1,0 +1,25 @@
+[package]
+name = "deltachat-auth"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Runtime mailbox login adapter for Delta Chat Desktop"
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+age = { version = "0.11", features = ["ssh"] }
+clap.workspace = true
+libc = "0.2"
+rpassword = "7.4"
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "time"] }
+toml = "1"
+toml_parser = "1"
+zeroize = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+tempfile = "3"

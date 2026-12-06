@@ -54,6 +54,8 @@
   n8nEval = evalSystem ./modules/test/n8n-provision-eval.nix;
   postizEval = evalSystem ./modules/test/postiz-provision-eval.nix;
   identityCliEval = evalSystem ./modules/test/identity-cli-eval.nix;
+  mailserverRelayEval = evalSystem ./modules/test/mailserver-relay-eval.nix;
+  alpsEval = evalSystem ./modules/test/alps-eval.nix;
   stalwartOauthBootstrapPasswordFile = "\${XDG_RUNTIME_DIR}/agenix/stalwart_account_can";
 
   stalwartOauthBootstrapEval = let
@@ -148,6 +150,62 @@ in
         nativeBuildInputs = args.proton-vpn-auth.nativeBuildInputs ++ [pkgs.python3 pkgs.util-linux pkgs.dbus pkgs.openssh];
       });
     proton-vpn-module-eval = import ./modules/test/proton-vpn-home-eval.nix {inherit pkgs self;};
+    inherit (packages) deltachat-auth;
+    deltachat-auth-clippy = mkClippy "deltachat-auth";
+    deltachat-auth-test = craneLib.cargoTest (args.deltachat-auth
+      // {
+        cargoArtifacts = cargoArtifacts.deltachat-auth;
+        nativeBuildInputs = args.deltachat-auth.nativeBuildInputs ++ [pkgs.python3];
+      });
+    mailserver-relay-eval = let
+      withPasswordFile = path:
+        (mailserverRelayEval.extendModules {
+          modules = [{nix-provenance.mailserver-relay.passwordFile = lib.mkForce path;}];
+        }).config;
+      rejected = path:
+        lib.any (a: !a.assertion && lib.hasPrefix "nix-provenance.mailserver-relay.passwordFile" a.message)
+        (withPasswordFile path).assertions;
+    in
+      assert rejected null && rejected "/nix/store/fixture" && rejected "relative";
+        mailserverRelayEval.config.system.build.mailserverRelayEval;
+    alps-eval = let
+      withoutCert = tls:
+        (alpsEval.extendModules {
+          modules = [
+            {
+              nix-provenance.alps.tls = {
+                enable = tls;
+                acmeHost = lib.mkForce null;
+              };
+            }
+          ];
+        }).config;
+      missingHost = withoutCert true;
+      http = withoutCert false;
+      withManageSieve = enable: ssl: plugin:
+        (alpsEval.extendModules {
+          modules = [
+            {
+              mailserver.listeners.manageSieve = {inherit enable ssl;};
+              nix-provenance.alps.plugins.manageSieve.enable = plugin;
+            }
+          ];
+        }).config;
+      sieveRejected = cfg:
+        lib.any (a: !a.assertion && lib.hasPrefix "nix-provenance.alps.plugins.manageSieve" a.message) cfg.assertions;
+      noDerivedSieve = cfg: !(cfg.services.alps.settings.plugin.managesieve ? server);
+      noListener = withManageSieve false false true;
+      implicitTls = withManageSieve true true true;
+      noPlugin = withManageSieve false false false;
+    in
+      assert lib.any (a: !a.assertion && lib.hasPrefix "nix-provenance.alps.tls.acmeHost" a.message) missingHost.assertions;
+      assert http.services.alps.settings.tls.enabled == false;
+      assert !(http.systemd.services.alps.serviceConfig ? LoadCredential);
+      assert sieveRejected noListener && noDerivedSieve noListener;
+      assert sieveRejected implicitTls && noDerivedSieve implicitTls;
+      assert !sieveRejected noPlugin && noDerivedSieve noPlugin;
+        alpsEval.config.system.build.alpsEval;
+    deltachat-home-eval = import ./modules/test/deltachat-home-eval.nix {inherit pkgs self;};
   }
   // {
     # Build all crates.

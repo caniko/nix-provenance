@@ -59,6 +59,7 @@
   t3EnrollArgs = mkArgs "provenance-t3-enroll";
   rbwArgs = mkArgs "provenance-rbw";
   protonVpnAuthArgs = mkArgs "proton-vpn-auth";
+  deltachatAuthArgs = mkArgs "deltachat-auth";
   # stalwart016-provision uses explicit version because crateNameFromCargoToml
   # may not resolve the cargoToml path across evaluation contexts.
   stalwartProvisionArgs = buildArgs "stalwart016-provision" "0.1.0";
@@ -85,6 +86,7 @@
   t3EnrollDeps = craneLib.buildDepsOnly t3EnrollArgs;
   rbwDeps = craneLib.buildDepsOnly rbwArgs;
   protonVpnAuthDeps = craneLib.buildDepsOnly protonVpnAuthArgs;
+  deltachatAuthDeps = craneLib.buildDepsOnly deltachatAuthArgs;
   stalwartProvisionDeps = craneLib.buildDepsOnly stalwartProvisionArgs;
   stalwartOauthBootstrapDeps = craneLib.buildDepsOnly stalwartOauthBootstrapArgs;
   tuwunelDeps = craneLib.buildDepsOnly tuwunelArgs;
@@ -105,6 +107,7 @@ in {
     provenance-t3-enroll = t3EnrollArgs;
     provenance-rbw = rbwArgs;
     proton-vpn-auth = protonVpnAuthArgs;
+    deltachat-auth = deltachatAuthArgs;
     stalwart016-provision = stalwartProvisionArgs;
     stalwart-oauth-bootstrap = stalwartOauthBootstrapArgs;
     tuwunel-provision = tuwunelArgs;
@@ -126,6 +129,7 @@ in {
     provenance-t3-enroll = t3EnrollDeps;
     provenance-rbw = rbwDeps;
     proton-vpn-auth = protonVpnAuthDeps;
+    deltachat-auth = deltachatAuthDeps;
     stalwart016-provision = stalwartProvisionDeps;
     stalwart-oauth-bootstrap = stalwartOauthBootstrapDeps;
     tuwunel-provision = tuwunelDeps;
@@ -141,6 +145,17 @@ in {
         meta = {
           description = "Durable rbw client state and guarded legacy-state migration";
           mainProgram = "provenance-rbw";
+          license = with lib.licenses; [mit asl20];
+          platforms = lib.platforms.linux;
+        };
+      });
+
+    deltachat-auth = craneLib.buildPackage (deltachatAuthArgs
+      // {
+        cargoArtifacts = deltachatAuthDeps;
+        meta = {
+          description = "Runtime mailbox login adapter for Delta Chat Desktop";
+          mainProgram = "deltachat-auth";
           license = with lib.licenses; [mit asl20];
           platforms = lib.platforms.linux;
         };

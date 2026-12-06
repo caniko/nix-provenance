@@ -1037,6 +1037,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "deltachat-auth"
+version = "0.1.0"
+dependencies = [
+ "age",
+ "clap",
+ "libc",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.1.2+spec-1.1.0",
+ "toml_parser",
+ "zeroize",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -219,6 +219,7 @@
             immich-provision
             kanidm-state-render
             proton-vpn-auth
+            deltachat-auth
             provenance-oauth
             provenance-rbw
             provenance-t3-enroll
@@ -260,6 +261,8 @@
           key = "nix-provenance#nixosModules.oauth";
           imports = [(import ./nix/modules/oauth.nix {inherit self;})];
         };
+        mailserverRelay = import ./nix/modules/config-only/mailserver-relay.nix {inherit self;};
+        alps = import ./nix/modules/config-only/alps.nix;
         immich = import ./nix/modules/service-oidc/immich.nix {inherit self;};
         rauthyServer = import ./nix/modules/idp/rauthy-server.nix;
         rauthy = import ./nix/modules/idp/rauthy.nix {inherit self;};
@@ -283,6 +286,7 @@
         claude-code = import ./nix/modules/home/claude-code.nix {inherit self;};
         rbw = import ./nix/modules/home/rbw.nix {inherit self;};
         proton-vpn = import ./nix/modules/home/proton-vpn.nix {inherit self;};
+        deltachat = import ./nix/modules/home/deltachat.nix {inherit self;};
         oauth = {
           key = "nix-provenance#homeModules.oauth";
           imports = [(import ./nix/modules/home/oauth.nix {inherit self;})];
