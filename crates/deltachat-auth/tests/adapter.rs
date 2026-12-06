@@ -72,7 +72,7 @@ for line in sys.stdin:
             with attempts.open('a') as history:
                 history.write(f'{i}\n')
             if first or mode == 'transient-always':
-                message = 'Error:\n\n“Could not find your mail server.\n\nPlease check your internet connection.”'
+                message = 'Error:\n\n“SMTP failed to connect: All connection attempts failed: Connection to 192.0.2.1:465 failed: Network is unreachable (os error 101)”'
                 print(json.dumps({'jsonrpc': '2.0', 'id': request['id'], 'error': {'code': -1, 'message': message}}), flush=True)
                 continue
             if mode == 'transient-then-hang':

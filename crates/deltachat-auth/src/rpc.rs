@@ -167,9 +167,6 @@ fn transient_configure(frame: &[u8], id: u32) -> bool {
     else {
         return false;
     };
-    if details == "Could not find your mail server.\n\nPlease check your internet connection." {
-        return true;
-    }
     let Some(attempts) =
         details.strip_prefix("SMTP failed to connect: All connection attempts failed: ")
     else {
@@ -682,6 +679,10 @@ mod tests {
         ));
         assert!(!transient_configure(
             &frame("SMTP failed to login: 535 Authentication failed"),
+            7
+        ));
+        assert!(!transient_configure(
+            &frame("Could not find your mail server.\n\nPlease check your internet connection."),
             7
         ));
     }
