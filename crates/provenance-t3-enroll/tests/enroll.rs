@@ -2682,3 +2682,208 @@ fn pair_client_rejects_bad_origin_invalid_inputs_and_manual_peers() {
         assert!(err.to_string().contains("pairing TTL"), "{err}");
     }
 }
+
+#[test]
+fn pair_client_supports_clis_without_environment_describe_and_reports_server_liveness() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("canicode-state");
+    fs::create_dir_all(&state).unwrap();
+    let t3 = dir.path().join("fake-canicode");
+    write_file(
+        &t3,
+        &format!(
+            r#"#!/bin/sh
+set -eu
+state={}
+if [ "${{1:-}}" = "environment" ] && [ "${{2:-}}" = "describe" ]; then
+  printf 'Unknown subcommand: describe\n' >&2
+  exit 1
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "pairing" ] && [ "${{3:-}}" = "create" ]; then
+  base_url=""
+  label=""
+  shift 3
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --base-url) base_url="$2"; shift 2 ;;
+      --label) label="$2"; shift 2 ;;
+      --ttl) shift 2 ;;
+      --base-dir) shift 2 ;;
+      --json) shift ;;
+      *) shift ;;
+    esac
+  done
+  count=0
+  if [ -f "$state/pair-count" ]; then
+    count=$(cat "$state/pair-count")
+  fi
+  count=$((count + 1))
+  printf '%s' "$count" > "$state/pair-count"
+  printf '{{"id":"pair-%s","credential":"tok-%s","label":"%s","expiresAt":"2026-12-07T18:00:00Z","pairUrl":"%s/pair#token=tok-%s"}}\n' \
+    "$count" "$count" "$label" "$base_url" "$count"
+  exit 0
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "session" ] && [ "${{3:-}}" = "list" ]; then
+  printf '[{{"sessionId":"sess-phone","subject":"client:phone","client":{{"label":"alice-phone","deviceType":"mobile"}},"issuedAt":"2026-12-07T16:00:00Z","expiresAt":"2027-01-06T16:00:00Z"}}]\n'
+  exit 0
+fi
+if [ "${{1:-}}" = "auth" ] && [ "${{2:-}}" = "session" ] && [ "${{3:-}}" = "revoke" ]; then
+  printf '%s\n' "$4" >> "$state/revoked"
+  exit 0
+fi
+exit 2
+"#,
+            quote(&state),
+        ),
+        0o700,
+    );
+    let (qrencode, _) = fake_qrencode(dir.path());
+    let base_dir = base_dir_for(&t3);
+    let userdata = base_dir.join("userdata");
+    fs::create_dir_all(&userdata).unwrap();
+    write_file(
+        &userdata.join("environment-id"),
+        "env_canicode_local\n",
+        0o600,
+    );
+
+    let manifest_path = manifest_file(
+        dir.path(),
+        &json!({
+            "user": current_user(),
+            "baseDir": base_dir.to_string_lossy(),
+            "t3": t3.to_string_lossy(),
+            "peers": [{
+                "access": "approval-required",
+                "urls": [
+                    "https://c2-workstation-alice.lan.example",
+                    "https://c2-workstation-alice.vpn.example",
+                ],
+                "owner": {
+                    "host": "localhost",
+                    "t3": t3.to_string_lossy(),
+                    "baseDir": base_dir.to_string_lossy(),
+                },
+            }],
+        }),
+    );
+    let manifest = load_manifest(&manifest_path).unwrap();
+
+    // Without userdata/server.json, pairing still works and prints a helpful liveness note.
+    let mut input = std::io::Cursor::new(b"\n".as_slice());
+    let mut output = Vec::new();
+    let summary = pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "alice-phone".to_owned(),
+            qrencode: qrencode.clone(),
+            require_tty: false,
+            ..Default::default()
+        },
+        &mut input,
+        &mut output,
+    )
+    .unwrap();
+    assert_eq!(summary.environment_id, "env_canicode_local");
+    assert_eq!(summary.routes.len(), 2);
+    assert_eq!(
+        summary.routes[0].origin,
+        "https://c2-workstation-alice.lan.example"
+    );
+    assert_eq!(
+        summary.routes[1].origin,
+        "https://c2-workstation-alice.vpn.example"
+    );
+    let rendered = String::from_utf8(output).unwrap();
+    assert!(
+        rendered.contains("no running local server detected"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("Route 1 is primary"), "{rendered}");
+
+    // With live userdata/server.json, the liveness note is omitted.
+    write_file(
+        &userdata.join("server.json"),
+        &json!({
+            "version": 1,
+            "pid": std::process::id(),
+            "port": 3794,
+            "origin": "http://127.0.0.1:3794",
+        })
+        .to_string(),
+        0o600,
+    );
+    let mut input2 = std::io::Cursor::new(b"".as_slice());
+    let mut output2 = Vec::new();
+    pair_client(
+        &manifest,
+        &config(1),
+        &ClientPairOptions {
+            label: "alice-phone".to_owned(),
+            route: Some(1),
+            qrencode: qrencode.clone(),
+            require_tty: false,
+            ..Default::default()
+        },
+        &mut input2,
+        &mut output2,
+    )
+    .unwrap();
+    let rendered2 = String::from_utf8(output2).unwrap();
+    assert!(
+        !rendered2.contains("no running local server detected"),
+        "{rendered2}"
+    );
+
+    // Session list and revoke work without `environment describe`.
+    let sessions = list_client_sessions(&manifest, &config(1), None).unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].session_id, "sess-phone");
+    let revoked = revoke_client_sessions(
+        &manifest,
+        &config(1),
+        None,
+        &RevokeTarget::Label("alice-phone".to_owned()),
+    )
+    .unwrap();
+    assert_eq!(revoked, vec!["sess-phone"]);
+
+    // Declaring an explicit environmentId still fails if `environment describe` is unsupported.
+    let pinned_manifest_path = manifest_file(
+        dir.path(),
+        &json!({
+            "user": current_user(),
+            "baseDir": base_dir.to_string_lossy(),
+            "t3": t3.to_string_lossy(),
+            "peers": [{
+                "environmentId": "env_expected",
+                "access": "approval-required",
+                "urls": ["https://c2-workstation-alice.lan.example"],
+                "owner": {
+                    "host": "localhost",
+                    "t3": t3.to_string_lossy(),
+                    "baseDir": base_dir.to_string_lossy(),
+                },
+            }],
+        }),
+    );
+    let pinned_manifest = load_manifest(&pinned_manifest_path).unwrap();
+    let mut input3 = std::io::Cursor::new(b"".as_slice());
+    let mut output3 = Vec::new();
+    assert!(
+        pair_client(
+            &pinned_manifest,
+            &config(1),
+            &ClientPairOptions {
+                label: "alice-phone".to_owned(),
+                qrencode,
+                require_tty: false,
+                ..Default::default()
+            },
+            &mut input3,
+            &mut output3,
+        )
+        .is_err()
+    );
+}

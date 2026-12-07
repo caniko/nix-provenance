@@ -473,6 +473,35 @@ pub fn pair_client<R: BufRead, W: Write>(
             .collect(),
     };
     let total = client_urls.len();
+    if let OwnerTarget::Local { base_dir, .. } = &target.owner
+        && !local_server_is_running(base_dir)
+    {
+        writeln!(
+            stdout,
+            "Note: no running local server detected under {}; start the server before scanning.",
+            base_dir.display()
+        )
+        .context("writing local server status note")?;
+    }
+    if selected.len() > 1 {
+        let route_summary = selected
+            .iter()
+            .map(|(index, origin)| format!("{index}: {origin}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(
+            stdout,
+            "Pairing {} with {} routes in priority order ({route_summary}).",
+            target.resolved.label,
+            selected.len()
+        )
+        .context("writing route order summary")?;
+        writeln!(
+            stdout,
+            "Route 1 is primary (e.g. LAN when available); routes 2+ are automatic fallbacks (e.g. VPN)."
+        )
+        .context("writing route priority guidance")?;
+    }
     let mut outcomes = Vec::with_capacity(selected.len());
 
     for (step, (route_index, origin)) in selected.iter().enumerate() {
@@ -499,14 +528,14 @@ pub fn pair_client<R: BufRead, W: Write>(
         if *route_index == 1 {
             writeln!(
                 stdout,
-                "\n[{route_index}/{total}] {} ({origin}) — scan in Add environment:\n",
+                "\n[{route_index}/{total}] {} ({origin}) — scan in Add environment (primary route):\n",
                 target.resolved.label
             )
             .context("writing pairing header")?;
         } else {
             writeln!(
                 stdout,
-                "\n[{route_index}/{total}] {} ({origin}) — open Settings -> Environments -> {} -> Edit -> Add route, then scan:\n",
+                "\n[{route_index}/{total}] {} ({origin}) — open Settings -> Environments -> {} -> Edit -> Add route, then scan (keep route 1 above this fallback):\n",
                 target.resolved.label, target.resolved.label
             )
             .context("writing pairing header")?;
@@ -952,13 +981,12 @@ fn is_local_host(host: &str) -> bool {
         || local_hostname().as_deref() == Some(host.as_str())
 }
 
-fn resolve_owner_environment(
+fn describe_owner_environment(
     target: &OwnerTarget,
     user: &str,
     expected: Option<&str>,
     config: &Config,
 ) -> Result<ResolvedEnvironment> {
-    target.verify_owner_state(user, config)?;
     let mut bytes = target.run_native(
         &[
             "environment".to_owned(),
@@ -994,6 +1022,95 @@ fn resolve_owner_environment(
         environment_id: described.environment_id,
         label: described.label,
     })
+}
+
+fn resolve_owner_environment(
+    target: &OwnerTarget,
+    user: &str,
+    expected: Option<&str>,
+    config: &Config,
+) -> Result<ResolvedEnvironment> {
+    target.verify_owner_state(user, config)?;
+    describe_owner_environment(target, user, expected, config)
+}
+
+fn read_local_environment_id(target: &OwnerTarget) -> Option<String> {
+    let OwnerTarget::Local { base_dir, .. } = target else {
+        return None;
+    };
+    let path = base_dir.join("userdata/environment-id");
+    let raw = fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim();
+    validate_text(trimmed, "local environment id", MAX_ENVIRONMENT_ID_CHARS).ok()?;
+    Some(trimmed.to_owned())
+}
+
+fn fallback_owner_label(owner_host: &str) -> String {
+    if matches!(
+        owner_host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    ) && let Some(hostname) = local_hostname()
+        && validate_text(&hostname, "local hostname", MAX_LABEL_CHARS).is_ok()
+    {
+        return hostname;
+    }
+    owner_host.to_owned()
+}
+
+/// Resolve an environment for interactive client commands (`pair-client`,
+/// `client-sessions`, `revoke-client`). Owner ownership and state-directory
+/// safety are always enforced first; if the CLI does not implement
+/// `environment describe --json` (for example Canicode), and no explicit
+/// `environmentId` was declared to cross-check, fall back to `userdata/environment-id`
+/// (when local) and the declared owner host label.
+fn resolve_client_owner_environment(
+    target: &OwnerTarget,
+    owner_host: &str,
+    user: &str,
+    expected: Option<&str>,
+    config: &Config,
+) -> Result<ResolvedEnvironment> {
+    target.verify_owner_state(user, config)?;
+    match describe_owner_environment(target, user, expected, config) {
+        Ok(resolved) => Ok(resolved),
+        Err(_) if expected.is_none() => {
+            let label = fallback_owner_label(owner_host);
+            let environment_id = read_local_environment_id(target).unwrap_or_else(|| label.clone());
+            Ok(ResolvedEnvironment {
+                environment_id,
+                label,
+            })
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalRuntimePid {
+    #[serde(default)]
+    pid: Option<u32>,
+}
+
+fn local_server_is_running(base_dir: &Path) -> bool {
+    for rel in ["userdata/server.json", "userdata/server-runtime.json"] {
+        let path = base_dir.join(rel);
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        if bytes.len() > 64 * 1024 {
+            continue;
+        }
+        let Ok(state) = serde_json::from_slice::<LocalRuntimePid>(&bytes) else {
+            continue;
+        };
+        if let Some(pid) = state.pid
+            && Path::new("/proc").join(pid.to_string()).exists()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Deserialize)]
@@ -1224,8 +1341,14 @@ fn resolve_client_peer(
                 "peer `{name}` has no owner executor; client pairing and session management require an owner executor"
             )
         })?;
-        let resolved = resolve_owner_environment(
+        let owner_host = manifest.peers[index]
+            .owner
+            .as_ref()
+            .map(|o| o.host.as_str())
+            .unwrap_or("localhost");
+        let resolved = resolve_client_owner_environment(
             owner,
+            owner_host,
             &manifest.user,
             declaration.expected_environment_id.as_deref(),
             config,
