@@ -37,23 +37,27 @@ provisioner re-decides how passwords are handled and where they leak.
 
 ## Scope
 
-Reconcilers `immich-provision`, `rauthy-provision`, `vikunja-provision`,
-`forgejo-provision`, `provenance-oauth` (host/user-scoped OAuth enrollment,
-refresh, and access-only adapters), `provenance-t3-enroll` (native T3 Code
-own-user enrollment), plus `nixosModules`, `homeModules.fj` and
-`homeModules.oauth`, and `lib` helpers such as `usersFromKanidmPersons`,
-`kanidmOAuth2System`, and `passwords`. Credential-adjacent roles stay strictly
-separated (`provenance-oauth` in-process `age` checkpoints, `identity-cli` `bw`
-vault writes/bootstrap, `provenance-rbw` daemon/login-state lifecycle, and
-consumer-owned `secret-manager` vault-to-`age` import; see
-`docs/src/concepts/architecture.md`).
+Identity, authentication, authorization, and reconciliation for IdPs and
+applications. This includes service provisioners, host/user OAuth enrollment
+and refresh (`provenance-oauth`), native T3 Code own-user enrollment
+(`provenance-t3-enroll`), runtime login adapters, and the Nix unit contracts
+that bind them. OAuth recovery checkpoints, `identity-cli` vault writes via
+`bw`, and the `provenance-rbw` desktop client lifecycle stay separate from
+vault-to-`age` import.
 
 ## Non-goals
 
 - PINs, app-local password-reset links, and notification emails.
-- Per-app local user credentials for downstream services, with one explicit
-  exception: native T3 Code environment enrollment, which may connect only one
+- Per-app local user credentials for downstream services, except for the
+  documented runtime password, no-OIDC service, and service-minted Immich
+  runtime API-key rules. Native T3 Code enrollment may connect only one
   existing user's own environments and must use T3's native interfaces.
+- Encrypted `age/secrets/` store layout, vault-to-`age` import, agenix
+  generators/rekeying policy, and external secret-slot sync belong to the
+  sibling `secret-manager` engine (even where `provenance-oauth authorize`
+  writes or rekeys a caller-supplied source path on request). Neither engine
+  depends on the other; consumers compose their runtime interfaces. See
+  [Credential-role boundaries](docs/src/concepts/architecture.md#credential-role-boundaries).
 - Fleet membership, endpoints, and route preference are consumer policy, and
   Paperclip-specific integration belongs entirely in Paperclip.
 

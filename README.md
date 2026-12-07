@@ -22,17 +22,26 @@ are supported only as runtime password-file references, normally
 `config.age.secrets.<name>.path`; modules load those files through systemd
 credentials and reconcilers store only rotation-marker hashes. Plaintext
 passwords must never enter Nix-rendered JSON, the Nix store, argv, logs, or
-environment variables. The one exception is a service with no OIDC/SSO
-support (ntfy is the first): its module may provision app-local accounts and
-API tokens from runtime secret files loaded as systemd credentials, hashing at
-runtime, and write them only to the service's own `/run` `EnvironmentFile`
-(mode 0600, built at start) because that is ntfy's only declarative interface.
-PINs, app-local password-reset flows, and notification
-emails remain out of scope unless the identity model changes again. Public keys are a separate non-secret exception: Forgejo may reconcile declared
-SSH public keys, and GitHub accounts may reconcile declared SSH and OpenPGP
-public keys plus repository collaborator invitations and their acceptance.
-Private keys, tokens, and all password-like material remain outside this
-repository's state.
+environment variables. A service without OIDC/SSO may provision app-local
+accounts and API tokens from runtime files loaded as systemd credentials.
+ntfy's only declarative interface requires its hashes and tokens in a
+service-owned `/run` `EnvironmentFile` (mode 0600, built at start).
+See [Architecture](docs/src/concepts/architecture.md#tenant-taxonomy) for
+the service bootstrap rules.
+PINs, app-local password-reset flows, and notification emails remain out of
+scope unless the identity model changes. Forgejo may reconcile declared SSH
+public keys, and GitHub accounts may reconcile declared SSH and OpenPGP public
+keys plus repository collaborator invitations and their acceptance.
+Service-side modules do not provision app-local users' private keys, tokens,
+or password-like material except under the runtime password handling, the
+narrow no-OIDC rules above, and the existing service-minted runtime API-key
+exception for declared Immich users (written only to declared runtime paths,
+never rendered state). Runtime auth and enrollment adapters handle their own
+credentials without embedding them in rendered state.
+
+`nix-provenance` and `secret-manager` have no direct flake or Cargo dependency
+on each other. See [Credential-role boundaries](docs/src/concepts/architecture.md#credential-role-boundaries)
+for how consumers compose the two engines.
 
 Each **tenant** reconciles one system from Nix-rendered JSON in a `Type=oneshot`
 unit ordered after that system. Not every tenant needs a Rust crate:
@@ -50,6 +59,10 @@ unit ordered after that system. Not every tenant needs a Rust crate:
 
 | Crate | Provisions | License |
 |-------|-----------|---------|
+| [`provenance-core`](crates/provenance-core) | Shared reconciler and runtime secret helpers | `MIT OR Apache-2.0` |
+| [`identity-cli`](crates/identity-cli) | Kanidm administration, Rauthy email helpers, and Bitwarden bootstrap writes | `MPL-2.0` |
+| [`kanidm-state-render`](crates/kanidm-state-render) | Offline rendering of Kanidm provisioning JSON | `MIT OR Apache-2.0` |
+| [`rauthy-state-render`](crates/rauthy-state-render) | Offline rendering of Rauthy provisioning JSON | `MIT OR Apache-2.0` |
 | [`immich-provision`](crates/immich-provision) | Immich users via a patched short-lived provision-token | `AGPL-3.0-only` |
 | [`rauthy-provision`](crates/rauthy-provision) | Rauthy users / groups / roles / OIDC clients | `MIT OR Apache-2.0` |
 | [`vikunja-provision`](crates/vikunja-provision) | Vikunja teams and memberships via the API | `MIT OR Apache-2.0` |
@@ -58,6 +71,14 @@ unit ordered after that system. Not every tenant needs a Rust crate:
 | [`windmill-provision`](crates/windmill-provision) | Windmill superadmin env, operator logins, workspaces and minted API tokens | `MIT OR Apache-2.0` |
 | [`n8n-provision`](crates/n8n-provision) | n8n env-managed owner and named credentials | `MIT OR Apache-2.0` |
 | [`provenance-oauth`](crates/provenance-oauth) | Host/user-scoped OAuth enrollment, refresh, and access-only app adapters | `MIT OR Apache-2.0` |
+| [`postiz-provision`](crates/postiz-provision) | Postiz OIDC setup and organization API key discovery | `MIT OR Apache-2.0` |
+| [`tuwunel-provision`](crates/tuwunel-provision) | Tuwunel Matrix account provisioning and bootstrap | `AGPL-3.0-only` |
+| [`stalwart016-provision`](crates/stalwart016-provision) | Stalwart 0.16 registry provisioning in recovery mode | `MIT OR Apache-2.0` |
+| [`stalwart-oauth-bootstrap`](crates/stalwart-oauth-bootstrap) | Non-interactive Stalwart OAuth refresh-token bootstrap | `MIT OR Apache-2.0` |
+| [`deltachat-auth`](crates/deltachat-auth) | Runtime mailbox login for Delta Chat Desktop | `MIT OR Apache-2.0` |
+| [`proton-vpn-auth`](crates/proton-vpn-auth) | Runtime credential and TOTP login for Proton VPN | `MIT OR Apache-2.0` |
+| [`provenance-rbw`](crates/provenance-rbw) | Durable desktop `rbw` client and agent lifecycle | `MIT OR Apache-2.0` |
+| [`provenance-t3-enroll`](crates/provenance-t3-enroll) | Native T3 Code enrollment for one existing Unix user | `MIT OR Apache-2.0` |
 
 See [LICENSING.md](LICENSING.md) for the per-path SPDX map and permissive-core
 rule, and [Architecture](docs/src/concepts/architecture.md) for the tenant
@@ -69,8 +90,11 @@ taxonomy and checklist.
   an account from a runtime credential file, including encrypted TOTP material.
   See [Proton VPN account login](docs/src/guides/proton-vpn.md).
 
-- `packages.<system>.{identity-cli,immich-provision,rauthy-provision,vikunja-provision,forgejo-provision,github-provision,stalwart016-provision,windmill-provision,n8n-provision,forgejo-cli,forgejo-cli-nushell-completion,docs,site}`
-- `nixosModules.{immich,rauthyServer,rauthy,vikunja,vikunjaProvision,ntfy,forgejo,stalwart,stalwart016,kanidmCredentials,externalApp,identityCli,tuwunel,t3codeCredentials,t3Enrollment,oauth,windmillProvision,n8nProvision}` (plus
+- `packages.<system>` — service and auth binaries from the crate table, plus
+  `forgejo-cli`, `forgejo-cli-nushell-completion`, `rauthy-vikunja-groups`,
+  `oauth-adapters`, `docs`, and `site`. `provenance-oauth` also ships the
+  `provenance-claude` launcher.
+- `nixosModules.{immich,rauthyServer,rauthy,vikunja,vikunjaProvision,ntfy,forgejo,stalwart,stalwart016,mailserverRelay,alps,kanidmCredentials,externalApp,identityCli,tuwunel,t3codeCredentials,t3Enrollment,oauth,windmillProvision,n8nProvision,postizProvision}` (plus
   `default = rauthy`, a back-compat alias retained only during the canix migration)
 - `lib.{immich,rauthy,vikunja,forgejo,stalwart,adapter,passwords,caddy,ntfy,credentials,externalApp,oauth,mkTokenContract}` — `usersFromKanidmPersons`
   for Immich/Rauthy, service-specific `kanidmOAuth2System` helpers and Immich's
@@ -87,6 +111,10 @@ taxonomy and checklist.
 - `homeModules.github` — per-account user units that reconcile a GitHub
   account's public keys, collaborator invitations, and invitation acceptance.
   See the [GitHub accounts guide](docs/src/guides/github-accounts.md).
+- `homeModules.{claude-code,rbw,deltachat,antigravity,t3Enrollment,stalwart-oauth-bootstrap}`
+  — Claude runtime token launch, durable `rbw` state, Delta Chat and
+  Antigravity login, native T3 Code enrollment, and Stalwart OAuth bootstrap,
+  respectively.
 - `packages.<system>.{provenance-oauth,oauth-adapters}`, `nixosModules.oauth`, and
   `homeModules.oauth` — shared provider authorization for compatible stock
   applications. OpenAI ChatGPT is supported through OpenCode V2 plugins and OMP

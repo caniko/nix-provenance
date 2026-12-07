@@ -109,17 +109,75 @@ agenix-style file).
 
 ## Credential-role boundaries
 
-Keep these `age`, Bitwarden, and `rbw` roles separate:
+`nix-provenance` and `secret-manager` are sibling engines. Neither declares the
+other as a flake input or Cargo dependency. Consumers compose them through
+runtime secret files, stdin, or private pipes and own the fleet configuration,
+recipients, paths, and orchestration.
 
-| Component | Role | Boundary |
-|-----------|------|----------|
-| `crates/provenance-oauth/src/age_file.rs` | In-process `age` recipient encryption for OAuth grant checkpoints (`checkpoint.age`). | Encrypts live OAuth state payloads directly to public recovery recipients inside `provenance-oauth`; does not manage vaults, sessions, or `agenix` source trees. |
-| `crates/identity-cli/src/bitwarden.rs` | `bw` CLI vault writes and bootstrap administration. | Operator-facing identity administration for writing/bootstrapping Bitwarden vault items through the `bw` CLI; not a host daemon or unattended secret reader. |
-| `crates/provenance-rbw` | `rbw` daemon and login-state lifecycle management. | Keeps an existing user's `rbw` client configuration, agent, and login state durable outside disposable caches across restarts; does not export vault entries into `age` secrets. |
-| `secret-manager/src/rbw.rs` *(external consumer)* | `rbw` vault-to-`age` read/import. | Lives outside `nix-provenance` in the fleet secret-sync consumer; reads entries from an already-enrolled `rbw` session to materialize encrypted `age` sources. |
+`nix-provenance` owns identity, authentication, authorization, and application
+and IdP reconciliation. `secret-manager` owns the encrypted lifecycle in
+consumer-owned `age/secrets/` trees: layout, metadata, value-free inventory,
+agenix declarations, generators and rekeying, store-coupled acquisition and
+rotation, and delivery to external secret slots such as forge Actions and
+Kubernetes Secrets. Its account catalogue maps logical service accounts to
+`(sourceHost, secretName)` store sources, not to people in an IdP.
 
-`provenance-oauth` never shells out to a vault client. Vault-to-`age` import
-belongs to `secret-manager`, not `provenance-rbw` or `identity-cli`.
+### Store sources, recovery checkpoints, and bootstrap files
+
+- `age/secrets/` holds encrypted source artifacts managed by `secret-manager`.
+- `crates/provenance-oauth/src/age_file.rs` encrypts durable, host-local OAuth
+  recovery state in process to public recovery recipients. `checkpoint.age` is
+  a host-local recovery artifact, not an agenix source. Separately,
+  `provenance-oauth authorize --secret` (with optional `--rekey`) can install
+  enrollment ciphertext at a caller-supplied source path and invoke
+  `agenix rekey -a` on request without owning store layout, recipients, or
+  fleet policy; `provenance-oauth` never shells out to a vault client or
+  manages vault sessions.
+- `provenance-core::generated_secret` handles host-local runtime and service
+  bootstrap secret files, never the `age/secrets/` Git tree. For example,
+  `nix-provenance` owns the Rauthy server, reconciliation, and generated
+  provisioning API keys on supported Rauthy versions (server encryption and
+  cluster secrets remain separate). `secret-manager rauthy-env` is a legacy
+  initial env-file bootstrap helper; existing Rauthy databases restore or edit
+  their matching env file rather than regenerating `ENC_KEYS`.
+
+### Bitwarden and application login
+
+| Component | Role |
+|-----------|------|
+| `homeModules.rbw` (`crates/provenance-rbw`) | Keeps the desktop `rbw` client, agent, pinentry, and existing user's login state usable across restarts without relying on disposable caches. It does not import vault items into `age`. |
+| `crates/secret-manager/src/rbw.rs` *(sibling engine)* | Reads through an already-enrolled `rbw` session for protected vault-to-`age` import. It does not own the session lifecycle. |
+| `identity-cli bitwarden upsert` (`crates/identity-cli/src/bitwarden.rs`) | Creates or updates vault items via `bw` for operator bootstrap. It is not a host daemon or an unattended vault reader. |
+
+- **Claude Code:** `secret-manager claude token` encrypts the setup token into
+  the consumer's `age/` tree. `homeModules.claude-code` uses
+  `provenance-claude` to read the materialized runtime file and launch Claude
+  with the token on fd 3.
+- **Proton VPN:** `secret-manager` supplies protected `rbw` reads and
+  `StreamEncryptor`; `proton-vpn-auth` owns the app-specific credential schema,
+  TOTP projection, validation, and login. The consumer connects the read,
+  projection, and encryption steps and supplies the runtime credential file.
+
+### GitHub OpenPGP keys
+
+Assign one writer to each GitHub account's GPG key set (`user/gpg_keys`).
+`secret-manager gpg publish` imperatively publishes an existing armored public
+key across forges, checks the full fingerprint, and never deletes.
+[`homeModules.github`](../guides/github-accounts.md) runs `github-provision` to
+reconcile the account's SSH/GPG keys and collaborators, including invitations
+and acceptance. It matches GPG keys by long key ID and can delete keys
+declared absent with `allowDelete = true`. Do not run both writers against
+the same account's GPG keys.
+
+### Paradigm 2 systemd bindings
+
+Use `secret-manager.lib.mkCredentialBinding` to bind one runtime secret path
+into `LoadCredential=` when a flake depends only on `secret-manager`. Use
+`nix-provenance.lib.credentials` for strict runtime-path and identifier
+validation, unit ownership checks (`isTemplateOwned`, `isInstanceOwned`),
+combined OAuth and secret materialization ordering (`mkUnitOrdering`,
+`mkUnitBinding`), multiple bindings (`mkLoadCredential`, `mkLoadCredentials`),
+or value-free public manifests (`mkCredentialManifest`).
 
 ## Adding a tenant
 

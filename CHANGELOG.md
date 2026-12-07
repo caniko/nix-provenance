@@ -70,6 +70,10 @@
 
 ### Fixed
 
+- `identity-cli bitwarden` help now describes vault bootstrap writes via `bw`,
+  not vault export. The architecture guide documents the boundary with the
+  sibling `secret-manager` engine, including the single-writer rule for GitHub
+  OpenPGP keys.
 - Keep GitHub's shared `nix flake check` from running KVM tests alongside crate
   builds. The same VM tests now run in the Nix matrix and can be built locally
   via `.#nixosTests.x86_64-linux.<test>`.

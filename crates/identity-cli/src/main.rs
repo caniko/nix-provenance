@@ -22,7 +22,7 @@ enum Commands {
     #[cfg(feature = "kanidm")]
     Kanidm(KanidmArgs),
 
-    /// Bitwarden export commands.
+    /// Bootstrap Bitwarden vault items by creating or updating them via the `bw` CLI.
     #[cfg(feature = "bitwarden")]
     Bitwarden {
         #[command(subcommand)]

@@ -1,7 +1,9 @@
-# Pure-Nix helpers for systemd LoadCredential bindings, unit ownership checks,
-# runtime secret-path validation, and non-secret credential manifests.
-# Intended for Paradigm 2 owned flakes that bind credentials directly inside
-# their own NixOS modules.
+# Identity and auth unit contracts for Paradigm 2 flakes: strict runtime path
+# and identifier validation, unit ownership checks, combined OAuth and secret
+# materialization ordering, multi-credential bindings, and public manifests.
+# For a single runtime secret in a secret-manager-only flake, use
+# secret-manager.lib.mkCredentialBinding. This library neither depends on
+# secret-manager nor manages an age/secrets/ store.
 {lib}: let
   forbiddenPathChars = [":" "%" "$" ";" "\\" "\"" "'" "*" "?" "[" "]"];
   unicodeWhitespaceChars = builtins.fromJSON ''

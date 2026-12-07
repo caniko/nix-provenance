@@ -22,6 +22,12 @@ The reconciler only adds what is declared:
 Undeclared keys, collaborators, and invitations are never touched. Keys declared
 with `present = false` are deleted only with `allowDelete = true`.
 
+**Use one GPG key writer per GitHub account.** Do not manage the same account's
+GPG keys with both `homeModules.github` and `secret-manager gpg publish`.
+The latter publishes existing armored public keys and never deletes them;
+`homeModules.github` can remove a key the publisher added if the module declares
+it absent and sets `allowDelete = true`.
+
 The token must authenticate as `login`; a mismatch exits with status 2, which
 the unit treats as permanent instead of retrying. Fine-grained tokens cannot
 reach repositories owned by another personal account, so a bot collaborating on
@@ -62,5 +68,5 @@ someone else's repositories needs a classic token. Required scopes:
 }
 ```
 
-Private keys and tokens stay in the secret manager. Only public keys and the
-token file's runtime path enter the rendered state.
+Keep private keys and tokens in the consumer's secret store. Only public keys
+and the token file's runtime path enter the rendered state.
