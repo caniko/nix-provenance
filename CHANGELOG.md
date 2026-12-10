@@ -4,6 +4,8 @@
 
 ### Removed
 
+- Removed the `rauthy-vikunja-groups` package and overlay export. Rauthy service
+  modules and provisioning tools remain available.
 - `homeModules.paperclip-archive` (`nix-provenance.paperclip-archive`) removed:
   Paperclip-specific integrations belong in Paperclip or its consumer rather
   than in `nix-provenance` (matching `AGENTS.md` and `VISION.md`).
