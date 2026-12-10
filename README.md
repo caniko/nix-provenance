@@ -91,7 +91,7 @@ taxonomy and checklist.
   See [Proton VPN account login](docs/src/guides/proton-vpn.md).
 
 - `packages.<system>` — service and auth binaries from the crate table, plus
-  `forgejo-cli`, `forgejo-cli-nushell-completion`, `rauthy-vikunja-groups`,
+  `forgejo-cli`, `forgejo-cli-nushell-completion`,
   `oauth-adapters`, `docs`, and `site`. `provenance-oauth` also ships the
   `provenance-claude` launcher.
 - `nixosModules.{immich,rauthyServer,rauthy,vikunja,vikunjaProvision,ntfy,forgejo,stalwart,stalwart016,mailserverRelay,alps,kanidmCredentials,externalApp,identityCli,tuwunel,t3codeCredentials,t3Enrollment,oauth,windmillProvision,n8nProvision,postizProvision}` (plus

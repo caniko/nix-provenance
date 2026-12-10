@@ -1361,23 +1361,6 @@
         "url": "ssh://git@github.com/caniko/plinth.git"
       }
     },
-    "rauthy-src": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1781935949,
-        "narHash": "sha256-7EL+vStq7ZJzf7OC+eusM8SVQLgKN0B4GC/M7hMlbwU=",
-        "ref": "refs/heads/main",
-        "rev": "bdcabc50862c73f215506805980d486889a3f3d3",
-        "revCount": 3179,
-        "type": "git",
-        "url": "https://github.com/caniko/rauthy"
-      },
-      "original": {
-        "rev": "bdcabc50862c73f215506805980d486889a3f3d3",
-        "type": "git",
-        "url": "https://github.com/caniko/rauthy"
-      }
-    },
     "root": {
       "inputs": {
         "crane": [
@@ -1389,7 +1372,6 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-windmill": "nixpkgs-windmill",
         "plinth": "plinth",
-        "rauthy-src": "rauthy-src",
         "rust-overlay": [
           "harbor-rs",
           "rust-overlay"
