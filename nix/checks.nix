@@ -1390,6 +1390,30 @@ in
     kanidm-credentials-module-eval = let
       svc = kanidmCredentialsEval.config.systemd.services.kanidm-credentials;
       serviceConfig = builtins.toJSON svc.serviceConfig;
+      ldapOnlyEval = kanidmCredentialsEval.extendModules {
+        modules = [
+          {
+            services.kanidm-credentials = {
+              ldapUnixBind = lib.mkForce false;
+              posixAccounts = lib.mkForce {};
+              serviceAccount = lib.mkForce null;
+            };
+          }
+        ];
+      };
+      ldapOnlySvc = ldapOnlyEval.config.systemd.services.kanidm-credentials;
+      noopEval = kanidmCredentialsEval.extendModules {
+        modules = [
+          {
+            services.kanidm-credentials = {
+              ldapUnixBind = lib.mkForce null;
+              posixAccounts = lib.mkForce {};
+              serviceAccount = lib.mkForce null;
+            };
+          }
+        ];
+      };
+      noopSvc = noopEval.config.systemd.services.kanidm-credentials;
     in
       runCommand "kanidm-credentials-module-eval" {} ''
         test -n ${lib.escapeShellArg serviceConfig}
@@ -1410,6 +1434,18 @@ in
         grep -q 'service-account create stalwart-ldap' "$script"
         grep -q 'group-add-members idm_people_pii_read stalwart-ldap' "$script"
         grep -q '/var/lib/kanidm-credentials/stalwart-ldap.token' "$script"
+
+        # ldapUnixBind-only (no serviceAccount, no posixAccounts) must pass shellcheck without SC2329.
+        ldap_only_script=${ldapOnlySvc.serviceConfig.ExecStart}
+        test -x "$ldap_only_script"
+        grep -q 'set-ldap-unix-bind false' "$ldap_only_script"
+        ! grep -q '^idm()' "$ldap_only_script"
+
+        # No-op reconcile (all optional blocks empty) must also pass shellcheck without unused vars/funcs.
+        noop_script=${noopSvc.serviceConfig.ExecStart}
+        test -x "$noop_script"
+        ! grep -q '^idm()' "$noop_script"
+        ! grep -q '^cred=' "$noop_script"
         touch $out
       '';
 

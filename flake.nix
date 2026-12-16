@@ -15,12 +15,6 @@
     # rust-overlay and crane are re-exported by harbor-rs; follow them through.
     rust-overlay.follows = "harbor-rs/rust-overlay";
     crane.follows = "harbor-rs/crane";
-    rauthy-src = {
-      # PR2 review-fix source: feat(bootstrap) generated API key tokens.
-      # Keep this commit-pinned because the original branch was deleted.
-      url = "git+https://github.com/caniko/rauthy?rev=bdcabc50862c73f215506805980d486889a3f3d3";
-      flake = false;
-    };
     plinth = {
       url = "git+https://github.com/caniko/plinth.git";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -35,7 +29,6 @@
     harbor-rs,
     rust-overlay,
     crane,
-    rauthy-src,
     plinth,
     ...
   }:
@@ -97,31 +90,6 @@
               cp -rL --no-preserve=mode ${docsPackage}/. $out/
               printf '%s\n' "nix-provenance.tartanoglu.com" > $out/.domains
             '';
-            rauthy-vikunja-groups = pkgs.rauthy.overrideAttrs (old: {
-              src = rauthy-src;
-              cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
-                src = rauthy-src;
-                hash = "sha256-wNLKdfFVfXUc5BhX9McitliEnc1WKytgo53LiAQHlqA=";
-              };
-              npmDeps = pkgs.fetchNpmDeps {
-                src = "${rauthy-src}/frontend";
-                hash = "sha256-w3x+dUfmJ4H82wX87C3UHEJ5Ls4v6lsn7kKOxvRJY8g=";
-              };
-              nativeBuildInputs =
-                (builtins.filter
-                  (input: !(lib.hasPrefix "wasm-bindgen-cli-" (input.name or "")))
-                  (old.nativeBuildInputs or []))
-                ++ [pkgs.wasm-bindgen-cli];
-              preBuild = ''
-                pushd src/wasm-modules
-                wasm-pack build -d ../../frontend/src/wasm/spow --no-pack --mode no-install --out-name spow --features spow
-                wasm-pack build -d ../../frontend/src/wasm/md --no-pack --mode no-install --out-name md --features md
-                popd
-                pushd "$npmRoot"
-                npm run build
-                popd
-              '';
-            });
           };
 
         fjNushellCompletion = pkgs.runCommand "forgejo-cli-nushell-completion-${pkgs.forgejo-cli.version}" {} ''
@@ -315,46 +283,8 @@
           inherit (final) lib;
           inherit craneLib src;
         };
-        nativeWasmToolPath = final.lib.makeBinPath [
-          final.pkgsBuildBuild.cargo
-          final.pkgsBuildBuild.rustc
-          final.pkgsBuildBuild.wasm-bindgen-cli
-          final.pkgsBuildBuild.wasm-pack
-        ];
-        rauthyVikunjaGroups = final.rauthy.overrideAttrs (old: {
-          src = rauthy-src;
-          cargoDeps = final.rustPlatform.fetchCargoVendor {
-            src = rauthy-src;
-            hash = "sha256-wNLKdfFVfXUc5BhX9McitliEnc1WKytgo53LiAQHlqA=";
-          };
-          npmDeps = final.fetchNpmDeps {
-            src = "${rauthy-src}/frontend";
-            hash = "sha256-w3x+dUfmJ4H82wX87C3UHEJ5Ls4v6lsn7kKOxvRJY8g=";
-          };
-          nativeBuildInputs =
-            (builtins.filter
-              (input: !(final.lib.hasPrefix "wasm-bindgen-cli-" (input.name or "")))
-              (old.nativeBuildInputs or []))
-            ++ [final.wasm-bindgen-cli];
-          preBuild = ''
-            pushd src/wasm-modules
-            (
-              export PATH=${nativeWasmToolPath}:$PATH
-              export CARGO=${final.pkgsBuildBuild.cargo}/bin/cargo
-              export RUSTC=${final.pkgsBuildBuild.rustc}/bin/rustc
-              unset CARGO_BUILD_TARGET
-              wasm-pack build -d ../../frontend/src/wasm/spow --no-pack --mode no-install --out-name spow --features spow
-              wasm-pack build -d ../../frontend/src/wasm/md --no-pack --mode no-install --out-name md --features md
-            )
-            popd
-            pushd "$npmRoot"
-            npm run build
-            popd
-          '';
-        });
       in {
         inherit (crates.packages) identity-cli immich-provision kanidm-state-render rauthy-provision rauthy-state-render vikunja-provision forgejo-provision github-provision provenance-t3-enroll stalwart016-provision tuwunel-provision windmill-provision n8n-provision postiz-provision;
-        rauthy-vikunja-groups = rauthyVikunjaGroups;
       };
     };
 }
