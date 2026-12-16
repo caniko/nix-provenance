@@ -31,6 +31,8 @@
 
   sa = cfg.serviceAccount;
   posixNames = lib.attrNames cfg.posixAccounts;
+  needsIdm = sa != null || posixNames != [];
+  needsCred = cfg.ldapUnixBind != null || needsIdm;
   validSshTag = tag: builtins.match "[A-Za-z0-9_.@:-]+" tag != null;
   invalidSshTags = lib.concatLists (
     lib.mapAttrsToList (
@@ -60,7 +62,9 @@
     name = "kanidm-credentials-reconcile";
     runtimeInputs = [pkgs.coreutils pkgs.curl pkgs.gnugrep pkgs.openldap cfg.package];
     text = ''
-      cred="$CREDENTIALS_DIRECTORY"
+      ${lib.optionalString needsCred ''
+        cred="$CREDENTIALS_DIRECTORY"
+      ''}
       url=${lib.escapeShellArg cfg.instanceUrl}
 
       # Wait for the kanidm HTTPS API to accept connections before driving it.
@@ -74,7 +78,9 @@
         exit 1
       fi
 
-      idm() { identity-cli kanidm --url "$url" --idm-admin-password-file "$cred/idm-admin" "$@"; }
+      ${lib.optionalString needsIdm ''
+        idm() { identity-cli kanidm --url "$url" --idm-admin-password-file "$cred/idm-admin" "$@"; }
+      ''}
 
       ${lib.optionalString (cfg.ldapUnixBind != null) ''
         # Domain-level toggle — requires the admin account (idm_admin 404s).
@@ -102,74 +108,76 @@
         fi
       ''}
 
-      # POSIX passwords (best-effort per account so one failure — e.g. an
-      # account that kanidm-provision has not posix-enabled yet — does not block
-      # the others). The reconcile still exits non-zero if any failed.
-      rc=0
-      marker_dir="$STATE_DIRECTORY/password-markers"
-      ssh_marker_dir="$STATE_DIRECTORY/ssh-key-tags"
-      mkdir -p "$marker_dir"
-      mkdir -p "$ssh_marker_dir"
-      ${lib.concatMapStringsSep "\n" (name: ''
-          ${lib.optionalString (cfg.posixAccounts.${name}.initialPasswordFile != null) ''
-            initial_hash="$(sha256sum "$cred/initial-${name}" | cut -d ' ' -f1)"
-            initial_marker="$marker_dir/initial-${builtins.substring 0 16 (builtins.hashString "sha256" name)}.sha256"
-            if [ ! -s "$initial_marker" ] || [ "$(cat "$initial_marker")" != "$initial_hash" ]; then
-              if initial_output="$(idm set-initial-primary-password ${lib.escapeShellArg name} --primary-from "$cred/initial-${name}" 2>&1)"; then
-                if printf '%s\n' "$initial_output" | grep -q '^initial_primary_password_present='; then
-                  if [ ! -s "$initial_marker" ]; then
-                    echo "kanidm-credentials: warning: ${name} already has a primary credential; adopting initialPasswordFile marker without changing Kanidm credentials" >&2
-                  else
-                    echo "kanidm-credentials: warning: initialPasswordFile changed for ${name}; existing Kanidm primary credentials cannot be changed declaratively" >&2
+      ${lib.optionalString (posixNames != []) ''
+        # POSIX passwords (best-effort per account so one failure — e.g. an
+        # account that kanidm-provision has not posix-enabled yet — does not block
+        # the others). The reconcile still exits non-zero if any failed.
+        rc=0
+        marker_dir="$STATE_DIRECTORY/password-markers"
+        ssh_marker_dir="$STATE_DIRECTORY/ssh-key-tags"
+        mkdir -p "$marker_dir"
+        mkdir -p "$ssh_marker_dir"
+        ${lib.concatMapStringsSep "\n" (name: ''
+            ${lib.optionalString (cfg.posixAccounts.${name}.initialPasswordFile != null) ''
+              initial_hash="$(sha256sum "$cred/initial-${name}" | cut -d ' ' -f1)"
+              initial_marker="$marker_dir/initial-${builtins.substring 0 16 (builtins.hashString "sha256" name)}.sha256"
+              if [ ! -s "$initial_marker" ] || [ "$(cat "$initial_marker")" != "$initial_hash" ]; then
+                if initial_output="$(idm set-initial-primary-password ${lib.escapeShellArg name} --primary-from "$cred/initial-${name}" 2>&1)"; then
+                  if printf '%s\n' "$initial_output" | grep -q '^initial_primary_password_present='; then
+                    if [ ! -s "$initial_marker" ]; then
+                      echo "kanidm-credentials: warning: ${name} already has a primary credential; adopting initialPasswordFile marker without changing Kanidm credentials" >&2
+                    else
+                      echo "kanidm-credentials: warning: initialPasswordFile changed for ${name}; existing Kanidm primary credentials cannot be changed declaratively" >&2
+                    fi
                   fi
+                  printf '%s\n' "$initial_hash" > "$initial_marker"
+                else
+                  printf '%s\n' "$initial_output" >&2
+                  echo "kanidm-credentials: failed to set/adopt initial primary credential for ${name}" >&2
+                  rc=1
                 fi
-                printf '%s\n' "$initial_hash" > "$initial_marker"
-              else
-                printf '%s\n' "$initial_output" >&2
-                echo "kanidm-credentials: failed to set/adopt initial primary credential for ${name}" >&2
+              fi
+            ''}
+            ${lib.optionalString (cfg.posixAccounts.${name}.gidNumber != null) ''
+              if ! idm posix-extend ${lib.escapeShellArg name} --gid-number ${toString cfg.posixAccounts.${name}.gidNumber}${lib.optionalString (cfg.posixAccounts.${name}.loginShell != null) " --login-shell ${lib.escapeShellArg cfg.posixAccounts.${name}.loginShell}"} >/dev/null; then
+                echo "kanidm-credentials: failed to posix-enable ${name}" >&2
                 rc=1
               fi
-            fi
-          ''}
-          ${lib.optionalString (cfg.posixAccounts.${name}.gidNumber != null) ''
-            if ! idm posix-extend ${lib.escapeShellArg name} --gid-number ${toString cfg.posixAccounts.${name}.gidNumber}${lib.optionalString (cfg.posixAccounts.${name}.loginShell != null) " --login-shell ${lib.escapeShellArg cfg.posixAccounts.${name}.loginShell}"} >/dev/null; then
-              echo "kanidm-credentials: failed to posix-enable ${name}" >&2
+            ''}
+            if ! idm set-posix-password ${lib.escapeShellArg name} --posix-from "$cred/posix-${name}" >/dev/null; then
+              echo "kanidm-credentials: failed to set POSIX password for ${name}" >&2
               rc=1
             fi
-          ''}
-          if ! idm set-posix-password ${lib.escapeShellArg name} --posix-from "$cred/posix-${name}" >/dev/null; then
-            echo "kanidm-credentials: failed to set POSIX password for ${name}" >&2
-            rc=1
-          fi
 
-          desired_tags=${lib.escapeShellArg (desiredSshTagsFile name cfg.posixAccounts.${name})}
-          owned_tags="$ssh_marker_dir/${builtins.substring 0 16 (builtins.hashString "sha256" name)}.tags"
-          touch "$owned_tags"
-          ssh_ok=1
-          ${lib.concatStringsSep "\n" (lib.mapAttrsToList (tag: publicKey: ''
-              if ! idm ssh-public-key ensure ${lib.escapeShellArg name} ${lib.escapeShellArg tag} ${lib.escapeShellArg publicKey} >/dev/null; then
-                echo "kanidm-credentials: failed to ensure SSH public key ${tag} for ${name}" >&2
-                rc=1
-                ssh_ok=0
+            desired_tags=${lib.escapeShellArg (desiredSshTagsFile name cfg.posixAccounts.${name})}
+            owned_tags="$ssh_marker_dir/${builtins.substring 0 16 (builtins.hashString "sha256" name)}.tags"
+            touch "$owned_tags"
+            ssh_ok=1
+            ${lib.concatStringsSep "\n" (lib.mapAttrsToList (tag: publicKey: ''
+                if ! idm ssh-public-key ensure ${lib.escapeShellArg name} ${lib.escapeShellArg tag} ${lib.escapeShellArg publicKey} >/dev/null; then
+                  echo "kanidm-credentials: failed to ensure SSH public key ${tag} for ${name}" >&2
+                  rc=1
+                  ssh_ok=0
+                fi
+              '')
+              cfg.posixAccounts.${name}.sshPublicKeys)}
+            while IFS= read -r old_tag; do
+              [ -n "$old_tag" ] || continue
+              if ! grep -Fxq -- "$old_tag" "$desired_tags"; then
+                if ! idm ssh-public-key delete ${lib.escapeShellArg name} "$old_tag" >/dev/null; then
+                  echo "kanidm-credentials: failed to delete previously owned SSH public key $old_tag for ${name}" >&2
+                  rc=1
+                  ssh_ok=0
+                fi
               fi
-            '')
-            cfg.posixAccounts.${name}.sshPublicKeys)}
-          while IFS= read -r old_tag; do
-            [ -n "$old_tag" ] || continue
-            if ! grep -Fxq -- "$old_tag" "$desired_tags"; then
-              if ! idm ssh-public-key delete ${lib.escapeShellArg name} "$old_tag" >/dev/null; then
-                echo "kanidm-credentials: failed to delete previously owned SSH public key $old_tag for ${name}" >&2
-                rc=1
-                ssh_ok=0
-              fi
+            done < "$owned_tags"
+            if [ "$ssh_ok" = 1 ]; then
+              cp "$desired_tags" "$owned_tags"
             fi
-          done < "$owned_tags"
-          if [ "$ssh_ok" = 1 ]; then
-            cp "$desired_tags" "$owned_tags"
-          fi
-        '')
-        posixNames}
-      exit "$rc"
+          '')
+          posixNames}
+        exit "$rc"
+      ''}
     '';
   };
 in {
