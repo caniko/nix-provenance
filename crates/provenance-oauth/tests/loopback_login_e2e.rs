@@ -110,7 +110,11 @@ fn write_busctl_shim(dir: &Path, locked: bool) {
     let val = if locked { "b true" } else { "b false" };
     let script = format!(
         "#!/bin/sh\n\
-         if [ \"$*\" = '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked' ]; then\n\
+         if [ \"$*\" = '--user --auto-start=no --json=short get-property org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Collections' ]; then\n\
+           printf '{{\"type\":\"ao\",\"data\":[\"/org/freedesktop/secrets/collection/login\"]}}\\n'\n\
+           exit 0\n\
+         fi\n\
+         if [ \"$*\" = '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked' ]; then\n\
            printf '%s\\n' '{val}'\n\
            exit 0\n\
          fi\n\

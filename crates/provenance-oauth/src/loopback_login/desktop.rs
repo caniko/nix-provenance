@@ -182,14 +182,50 @@ impl Desktop {
         command
     }
 
+    async fn select_collection(&self, busctl: &str) -> Result<&'static str> {
+        const LOGIN_COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
+        const DEFAULT_COLLECTION: &str = "/org/freedesktop/secrets/aliases/default";
+        #[derive(Deserialize)]
+        struct CollectionsProperty {
+            #[serde(rename = "type")]
+            kind: String,
+            data: Vec<String>,
+        }
+        let mut command = self.command(busctl);
+        command.args([
+            "--user",
+            "--auto-start=no",
+            "--json=short",
+            "get-property",
+            "org.freedesktop.secrets",
+            "/org/freedesktop/secrets",
+            "org.freedesktop.Secret.Service",
+            "Collections",
+        ]);
+        let bytes = output(&mut command, 64 * 1024).await?;
+        let property: CollectionsProperty =
+            serde_json::from_slice(&bytes).map_err(|_| DesktopUnavailable)?;
+        if property.kind != "ao" {
+            return Err(DesktopUnavailable);
+        }
+        // agy checks the literal `/org/freedesktop/secrets/collection/login` path
+        // when present and falls back to the default alias only when absent.
+        if property.data.iter().any(|path| path == LOGIN_COLLECTION) {
+            Ok(LOGIN_COLLECTION)
+        } else {
+            Ok(DEFAULT_COLLECTION)
+        }
+    }
+
     async fn require_unlocked(&self, busctl: &str) -> Result<()> {
+        let collection = self.select_collection(busctl).await?;
         let mut command = self.command(busctl);
         command.args([
             "--user",
             "--auto-start=no",
             "get-property",
             "org.freedesktop.secrets",
-            "/org/freedesktop/secrets/aliases/default",
+            collection,
             "org.freedesktop.Secret.Collection",
             "Locked",
         ]);
@@ -285,17 +321,72 @@ mod tests {
     async fn secret_service_must_be_accessible_and_unlocked_without_activation() {
         let dir = tempfile::tempdir().unwrap();
         let desktop = desktop(true);
-        let check = executable(
+        let default_unlocked = executable(
             dir.path(),
-            "unlocked",
-            "[ \"$*\" = '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked' ] || exit 2\necho 'b false'",
+            "default-unlocked",
+            r#"case "$*" in
+  '--user --auto-start=no --json=short get-property org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Collections')
+    echo '{"type":"ao","data":["/org/freedesktop/secrets/collection/work"]}' ;;
+  '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked')
+    echo 'b false' ;;
+  *) exit 2 ;;
+esac"#,
         );
-        desktop.require_unlocked(&check).await.unwrap();
+        desktop.require_unlocked(&default_unlocked).await.unwrap();
+
+        // When collection/login exists and is unlocked, it succeeds even if default is locked.
+        let login_unlocked = executable(
+            dir.path(),
+            "login-unlocked",
+            r#"case "$*" in
+  '--user --auto-start=no --json=short get-property org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Collections')
+    echo '{"type":"ao","data":["/org/freedesktop/secrets/collection/login","/org/freedesktop/secrets/collection/work"]}' ;;
+  '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked')
+    echo 'b false' ;;
+  '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked')
+    echo 'b true' ;;
+  *) exit 2 ;;
+esac"#,
+        );
+        desktop.require_unlocked(&login_unlocked).await.unwrap();
+
+        // When collection/login exists and is locked, never fall back to an unlocked default.
+        let login_locked = executable(
+            dir.path(),
+            "login-locked",
+            r#"case "$*" in
+  '--user --auto-start=no --json=short get-property org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Collections')
+    echo '{"type":"ao","data":["/org/freedesktop/secrets/collection/login","/org/freedesktop/secrets/collection/work"]}' ;;
+  '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked')
+    echo 'b true' ;;
+  '--user --auto-start=no get-property org.freedesktop.secrets /org/freedesktop/secrets/aliases/default org.freedesktop.Secret.Collection Locked')
+    echo 'b false' ;;
+  *) exit 2 ;;
+esac"#,
+        );
+        assert_eq!(
+            desktop.require_unlocked(&login_locked).await,
+            Err(DesktopUnavailable)
+        );
+
         for (name, body) in [
-            ("locked", "echo 'b true'"),
+            (
+                "locked",
+                r#"case "$*" in *Collections) echo '{"type":"ao","data":[]}' ;; *) echo 'b true' ;; esac"#,
+            ),
             ("missing", "exit 1"),
-            ("extra", "echo 'b false junk'"),
-            ("denied", "echo 'b false'; exit 2"),
+            (
+                "bad-type",
+                r#"echo '{"type":"as","data":["/org/freedesktop/secrets/collection/login"]}'"#,
+            ),
+            (
+                "extra",
+                r#"case "$*" in *Collections) echo '{"type":"ao","data":[]}' ;; *) echo 'b false junk' ;; esac"#,
+            ),
+            (
+                "denied",
+                r#"case "$*" in *Collections) echo '{"type":"ao","data":[]}' ;; *) echo 'b false'; exit 2 ;; esac"#,
+            ),
         ] {
             let check = executable(dir.path(), name, body);
             assert_eq!(
