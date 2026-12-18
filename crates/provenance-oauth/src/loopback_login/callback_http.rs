@@ -327,11 +327,24 @@ mod tests {
                 // A failed second bind must release the first socket.
                 drop(StdListener::bind(addr).unwrap());
                 drop(busy);
-                let v6 = CallbackListener::bind(&ipv6).unwrap();
+                let bind_after_drop = |target: &LoopbackFlow| {
+                    // A sibling test thread's concurrent fork can momentarily retain
+                    // the dropped CLOEXEC listener fd until exec completes.
+                    let deadline = Instant::now() + Duration::from_millis(500);
+                    loop {
+                        match CallbackListener::bind(target) {
+                            Err(CallbackBindError::PortBusy) if Instant::now() < deadline => {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            other => return other.unwrap(),
+                        }
+                    }
+                };
+                let v6 = bind_after_drop(&ipv6);
                 assert_eq!(v6.first.local_addr().unwrap(), addr6);
                 assert!(v6.second.is_none());
                 drop(v6);
-                let both = CallbackListener::bind(&local).unwrap();
+                let both = bind_after_drop(&local);
                 assert_eq!(both.first.local_addr().unwrap(), addr);
                 assert_eq!(both.second.as_ref().unwrap().local_addr().unwrap(), addr6);
             }

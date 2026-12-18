@@ -18,7 +18,7 @@ use std::{
     io::{self, IsTerminal, Read},
     net::{Ipv4Addr, Ipv6Addr},
     os::{
-        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{fs::FileTypeExt, process::CommandExt},
     },
     process::{Child, Command, ExitStatus, Stdio},
@@ -140,8 +140,27 @@ impl Drop for OwnedChild {
 
 struct Input(mpsc::Receiver<Zeroizing<Vec<u8>>>);
 
+fn wait_readable(fd: RawFd) -> bool {
+    loop {
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd, no retained pointers; blocks until readable, EOF, or error.
+        let rc = unsafe { libc::poll(&mut pfd, 1, -1) };
+        if rc > 0 {
+            return (pfd.revents & libc::POLLNVAL) == 0;
+        }
+        if rc < 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+            continue;
+        }
+        return false;
+    }
+}
+
 impl Input {
-    fn spawn(mut reader: impl Read + Send + 'static) -> io::Result<Self> {
+    fn spawn(mut reader: impl Read + AsRawFd + Send + 'static) -> io::Result<Self> {
         let (tx, rx) = mpsc::channel(1);
         // A pipe read can outlive the attempt. Never put it in Tokio's blocking
         // pool (runtime shutdown waits for that pool) or join it on cancellation.
@@ -154,6 +173,12 @@ impl Input {
                         Ok(0) => break,
                         Ok(n) => chunk.truncate(n),
                         Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            if !wait_readable(reader.as_raw_fd()) {
+                                break;
+                            }
+                            continue;
+                        }
                         Err(_) => break,
                     }
                     if tx.blocking_send(chunk).is_err() {

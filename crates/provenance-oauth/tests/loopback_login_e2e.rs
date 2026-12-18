@@ -1235,3 +1235,63 @@ fn e2e_config_flag_rejected_for_both_loopback_subcommands() {
         String::from_utf8_lossy(&serve_out.stderr)
     );
 }
+
+#[test]
+fn e2e_worker_handles_shared_socketpair_stdio_with_nonblocking_output() {
+    let _guard = lock_e2e();
+    let port = reserve_free_port();
+    let h = Harness::new(&serde_json::json!({
+        "port": port,
+        "is_agy": true,
+        "already_signed_in": true,
+    }));
+
+    // Duplicate the SAME socketpair endpoint onto both stdin and stdout so
+    // `output()` setting O_NONBLOCK on stdout also sets O_NONBLOCK on stdin.
+    let (parent_sock, child_sock) = std::os::unix::net::UnixStream::pair().expect("socketpair");
+    let child_stdin = Stdio::from(std::os::fd::OwnedFd::from(
+        child_sock.try_clone().expect("clone child socket"),
+    ));
+    let child_stdout = Stdio::from(std::os::fd::OwnedFd::from(child_sock));
+    let serve = Command::new(BIN)
+        .arg("loopback-serve")
+        .env_clear()
+        .env("PATH", &h.remote_bin)
+        .env("HOME", h.root.join("desktop-home"))
+        .env("XDG_RUNTIME_DIR", &h.runtime_dir)
+        .stdin(child_stdin)
+        .stdout(child_stdout)
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn serve over socketpair");
+
+    let mut reader = BufReader::new(parent_sock.try_clone().expect("clone parent socket"));
+    let mut writer = parent_sock;
+
+    let mut line = String::new();
+    reader.read_line(&mut line).expect("read ready");
+    let ready: serde_json::Value = serde_json::from_str(&line).expect("ready json");
+    assert_eq!(ready["type"], "ready");
+
+    // Sleep briefly so the worker's stdin reader hits EAGAIN/WouldBlock before Start arrives.
+    thread::sleep(Duration::from_millis(75));
+
+    writeln!(
+        writer,
+        r#"{{"type":"start","version":1,"argv":["agy","login"],"timeout_seconds":30,"authorization_origin":null}}"#
+    )
+    .expect("write start");
+    writer.flush().expect("flush start");
+
+    line.clear();
+    reader.read_line(&mut line).expect("read done");
+    let done: serde_json::Value = serde_json::from_str(&line).expect("done json");
+    assert_eq!(done["type"], "done", "got unexpected frame: {line:?}");
+    assert_eq!(done["outcome"], "already_signed_in");
+
+    drop(writer);
+    drop(reader);
+    let output = serve.wait_with_output().expect("wait serve");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+}
