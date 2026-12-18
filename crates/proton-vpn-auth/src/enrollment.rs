@@ -60,7 +60,14 @@ fn graphical_prompt(program: &Path, label: &str) -> Result<Zeroizing<String>> {
         return Err(Failure::permanent("Expected an absolute askpass path"));
     }
     let output = Command::new(program)
-        .args(["--password", "--timeout=120", "--title", label])
+        .args([
+            "--entry",
+            "--hide-text",
+            "--text",
+            label,
+            "--title=Proton VPN enrollment",
+            "--timeout=120",
+        ])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

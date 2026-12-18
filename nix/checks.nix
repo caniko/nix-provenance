@@ -142,7 +142,7 @@
   immichPatch = self.lib.immich.provisionTokenPatchFor pkgs.immich.version;
 in
   lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
-    inherit (packages) proton-vpn-auth;
+    inherit (packages) proton-vpn-auth proton-vpn-enroll-gui protonvpn-wg-confgen;
     proton-vpn-auth-clippy = mkClippy "proton-vpn-auth";
     proton-vpn-auth-test = craneLib.cargoTest (args.proton-vpn-auth
       // {

@@ -131,7 +131,7 @@ fn graphical_prompt_confirms_masked_input_and_cancellation_emits_nothing() {
     fs::write(
         &program,
         r#"#!/bin/sh
-test "$1" = --password || exit 2
+test "$1" = --entry && test "$2" = --hide-text && test "$3" = --text || exit 2
 case "$4" in
     'Proton account username: ') echo user ;;
     'Proton account password: ') echo 'fixture secret ' ;;
