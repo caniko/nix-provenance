@@ -1,3 +1,5 @@
+mod loopback_login;
+
 use anyhow::{Context, Result, ensure};
 use clap::{
     Parser, Subcommand,
@@ -138,6 +140,10 @@ enum Action {
     OpencodeCheck(OpencodeCheckArgs),
     /// Validate and optionally materialize a Google OAuth client JSON file without echoing client_secret.
     GoogleClientBootstrap(GoogleClientBootstrapArgs),
+    /// Run the local loopback OAuth login controller over a private full-duplex transport.
+    LoopbackLogin(loopback_login::LoginArgs),
+    /// Run the remote desktop OAuth loopback login worker over private stdio pipes.
+    LoopbackServe,
 }
 
 fn parse_access_sha256(value: &str) -> Result<[u8; 32]> {
@@ -153,6 +159,9 @@ fn parse_access_sha256(value: &str) -> Result<[u8; 32]> {
 }
 
 fn main() -> ExitCode {
+    if loopback_login::should_dispatch_opener() {
+        return loopback_login::capture_opener();
+    }
     match run_cli(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -173,6 +182,8 @@ fn run_cli(cli: Cli) -> std::result::Result<(), CliError> {
                 | Action::OpencodeCapture(_)
                 | Action::OpencodeCheck(_)
                 | Action::GoogleClientBootstrap(_)
+                | Action::LoopbackLogin(_)
+                | Action::LoopbackServe
         )
     {
         let error = CliError::validation("--config is not supported by standalone subcommands");
@@ -189,6 +200,10 @@ fn run_cli(cli: Cli) -> std::result::Result<(), CliError> {
         Action::OpencodeCapture(args) => return opencode_cli::run_capture(args),
         Action::OpencodeCheck(args) => return opencode_cli::run_check(args),
         Action::GoogleClientBootstrap(args) => return google_client::run_bootstrap(args),
+        Action::LoopbackLogin(args) => return loopback_login::login(args),
+        Action::LoopbackServe => {
+            return loopback_login::serve(loopback_login::CaptureMode::OpenerOnly);
+        }
         _ => {}
     }
     let config_path = cli
@@ -564,6 +579,8 @@ fn run(config_path: PathBuf, command: Action) -> Result<()> {
         | Action::AntigravityCheck(_)
         | Action::OpencodeCapture(_)
         | Action::OpencodeCheck(_)
+        | Action::LoopbackLogin(_)
+        | Action::LoopbackServe
         | Action::GoogleClientBootstrap(_) => unreachable!(),
     }
     Ok(())

@@ -6,6 +6,7 @@ use std::{
     future::{Future, poll_fn},
     io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    os::fd::AsRawFd,
     pin::Pin,
     task::Poll,
     time::Duration,
@@ -128,6 +129,20 @@ impl CallbackListener {
                     let deadline = Instant::now() + REQUEST_TIMEOUT;
                     pending.push_back(Box::pin(handle(socket, flow, permit, deadline)));
                 }
+            }
+        }
+    }
+}
+
+impl Drop for CallbackListener {
+    fn drop(&mut self) {
+        // Transition listening sockets out of TCP_LISTEN immediately, even if
+        // a concurrent fork momentarily retains a CLOEXEC descriptor before exec.
+        // SAFETY: both descriptors are live owned sockets for the duration of Drop.
+        unsafe {
+            libc::shutdown(self.first.as_raw_fd(), libc::SHUT_RDWR);
+            if let Some(second) = &self.second {
+                libc::shutdown(second.as_raw_fd(), libc::SHUT_RDWR);
             }
         }
     }
@@ -318,7 +333,7 @@ mod tests {
                 drop(v6);
                 let both = CallbackListener::bind(&local).unwrap();
                 assert_eq!(both.first.local_addr().unwrap(), addr);
-                assert_eq!(both.second.unwrap().local_addr().unwrap(), addr6);
+                assert_eq!(both.second.as_ref().unwrap().local_addr().unwrap(), addr6);
             }
             Err(e)
                 if matches!(

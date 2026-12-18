@@ -530,7 +530,13 @@ mod tests {
 
     fn opener(dir: &Path, body: &str) {
         let path = dir.join("xdg-open");
-        fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+        let status = Spawn::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$2" > "$1""#, "write-test-opener"])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}"))
+            .status()
+            .unwrap();
+        assert!(status.success());
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
 

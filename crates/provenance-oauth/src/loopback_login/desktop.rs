@@ -7,8 +7,9 @@ use super::{
 };
 use serde::Deserialize;
 use std::{
-    env, fs,
-    path::PathBuf,
+    env, fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
@@ -87,16 +88,40 @@ struct Manager {
 
 pub(super) struct Desktop {
     pub(super) runtime: PathBuf,
+    bus_runtime: PathBuf,
     manager: Manager,
     agy: bool,
+}
+
+fn is_private_dir(path: &Path, uid: libc::uid_t) -> bool {
+    path.is_absolute()
+        && fs::symlink_metadata(path).is_ok_and(|meta| {
+            meta.file_type().is_dir() && meta.uid() == uid && (meta.mode() & 0o777) == 0o700
+        })
+}
+
+fn resolve_runtime_dir(uid: libc::uid_t, default_runtime: PathBuf) -> Result<PathBuf> {
+    match fs::symlink_metadata(&default_runtime) {
+        Ok(_) => is_private_dir(&default_runtime, uid)
+            .then_some(default_runtime)
+            .ok_or(DesktopUnavailable),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|path| is_private_dir(path, uid))
+            .ok_or(DesktopUnavailable),
+        Err(_) => Err(DesktopUnavailable),
+    }
 }
 
 impl Desktop {
     pub(super) async fn connect(kind: &CommandKind) -> Result<Self> {
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
+        let bus_runtime = PathBuf::from(format!("/run/user/{uid}"));
+        let runtime = resolve_runtime_dir(uid, bus_runtime.clone())?;
         let mut desktop = Self {
-            runtime: PathBuf::from(format!("/run/user/{uid}")),
+            runtime,
+            bus_runtime,
             manager: Manager::default(),
             agy: matches!(kind, CommandKind::AgyLogin),
         };
@@ -144,7 +169,7 @@ impl Desktop {
         }
         command.env("XDG_RUNTIME_DIR", &self.runtime).env(
             "DBUS_SESSION_BUS_ADDRESS",
-            format!("unix:path={}/bus", self.runtime.display()),
+            format!("unix:path={}/bus", self.bus_runtime.display()),
         );
         for key in SSH {
             command.env_remove(key);
@@ -207,11 +232,12 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::OsStr, os::unix::fs::PermissionsExt, path::Path};
+    use std::{ffi::OsStr, os::unix::fs::PermissionsExt};
 
     fn desktop(agy: bool) -> Desktop {
         Desktop {
             runtime: "/run/user/321".into(),
+            bus_runtime: "/run/user/321".into(),
             manager: serde_json::from_str(r#"{"DISPLAY":":2","WAYLAND_DISPLAY":"wl","XDG_CONFIG_HOME":"/desktop/config","HOME":"/desktop","DBUS_SESSION_BUS_ADDRESS":"untrusted","GOOGLE_API_KEY":"discard"}"#).unwrap(),
             agy,
         }
@@ -219,7 +245,14 @@ mod tests {
 
     fn executable(dir: &Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // Write via child sh so parallel test forks cannot inherit a writable fd (ETXTBSY).
+        let status = Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$2" > "$1""#, "write-test-script"])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(status.success());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path.to_str().unwrap().to_owned()
     }
@@ -289,5 +322,29 @@ mod tests {
             );
             assert_eq!(desktop(true).agy_status(&path).await, expected);
         }
+    }
+
+    #[test]
+    fn runtime_dir_requires_private_owned_non_symlink_directory() {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        let base = tempfile::tempdir().unwrap();
+        let ok_dir = base.path().join("ok");
+        fs::create_dir(&ok_dir).unwrap();
+        fs::set_permissions(&ok_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(is_private_dir(&ok_dir, uid));
+        assert!(!is_private_dir(&ok_dir, uid ^ 1));
+
+        let wide_dir = base.path().join("wide");
+        fs::create_dir(&wide_dir).unwrap();
+        fs::set_permissions(&wide_dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!is_private_dir(&wide_dir, uid));
+        assert_eq!(resolve_runtime_dir(uid, wide_dir), Err(DesktopUnavailable));
+
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&ok_dir, &link).unwrap();
+        assert!(!is_private_dir(&link, uid));
+        assert_eq!(resolve_runtime_dir(uid, link), Err(DesktopUnavailable));
+        assert!(!is_private_dir(Path::new("relative"), uid));
     }
 }

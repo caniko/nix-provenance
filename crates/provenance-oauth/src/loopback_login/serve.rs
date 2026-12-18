@@ -7,7 +7,8 @@ use super::{
     protocol::{
         ControllerFrame,
         FailureReason::{self, *},
-        MAX_FRAME_BYTES, Outcome, PROTOCOL_VERSION, WorkerFrame, read_bounded_line, write_frame,
+        MAX_FRAME_BYTES, Outcome, PROTOCOL_VERSION, ProtocolState, WorkerFrame, read_bounded_line,
+        write_frame,
     },
 };
 use crate::CliError;
@@ -44,6 +45,8 @@ const MAX_BODY: usize = 1024 * 1024;
 pub enum CaptureMode {
     OpenerOnly,
     /// A marker is the exact text preceding the URL on the same line.
+    /// Retained as the bounded-output capture seam; `agy 1.5.29` uses `OpenerOnly`.
+    #[allow(dead_code)]
     OpenerOrBoundedOutput {
         marker_prefixes: &'static [&'static str],
     },
@@ -193,6 +196,14 @@ impl Input {
             result = work => result,
         }
     }
+
+    fn check_quiet(&mut self) -> Attempt<()> {
+        match self.0.try_recv() {
+            Err(mpsc::error::TryRecvError::Empty) => Ok(()),
+            Err(mpsc::error::TryRecvError::Disconnected) => Err(Cancelled),
+            Ok(_) => Err(ProtocolError),
+        }
+    }
 }
 
 fn subreaper() -> io::Result<()> {
@@ -234,19 +245,22 @@ pub fn serve(capture_mode: CaptureMode) -> Result<()> {
         let mut hangup = signal(SignalKind::hangup())?;
         let mut input = Input::spawn(File::from(io::stdin().as_fd().try_clone_to_owned()?))?;
         let mut out = output()?;
+        let mut done_started = false;
         let result = tokio::select! {
             biased;
             _ = interrupt.recv() => Err(Cancelled),
             _ = terminate.recv() => Err(Cancelled),
             _ = hangup.recv() => Err(Cancelled),
-            result = worker(&mut input, &mut out, capture_mode) => result,
+            result = worker(&mut input, &mut out, capture_mode, &mut done_started) => result,
         };
         if let Err(reason) = result {
-            let frame = WorkerFrame::Failed {
-                version: PROTOCOL_VERSION,
-                reason,
-            };
-            let _ = timeout(Duration::from_secs(1), write_frame(&mut out, &frame)).await;
+            if !done_started {
+                let frame = WorkerFrame::Failed {
+                    version: PROTOCOL_VERSION,
+                    reason,
+                };
+                let _ = timeout(Duration::from_secs(1), write_frame(&mut out, &frame)).await;
+            }
             return Err(io::ErrorKind::Other.into());
         }
         Ok::<_, io::Error>(())
@@ -258,26 +272,26 @@ async fn worker(
     input: &mut Input,
     out: &mut (impl AsyncWrite + Unpin),
     mode: CaptureMode,
+    done_started: &mut bool,
 ) -> Attempt<()> {
     let version = PROTOCOL_VERSION;
+    let mut state = ProtocolState::default();
     timeout(Duration::from_secs(10), async {
         let (host, user) = desktop::identity().await?;
-        write_frame(
-            out,
-            &WorkerFrame::Ready {
-                version,
-                host,
-                user,
-            },
-        )
-        .await
-        .map_err(|_| ProtocolError)
+        let ready = WorkerFrame::Ready {
+            version,
+            host,
+            user,
+        };
+        state.on_worker(&ready).map_err(|_| ProtocolError)?;
+        write_frame(out, &ready).await.map_err(|_| ProtocolError)
     })
     .await
     .map_err(|_| Timeout)??;
     let start = timeout(Duration::from_secs(15), input.frame())
         .await
         .map_err(|_| Timeout)??;
+    state.on_controller(&start).map_err(|_| ProtocolError)?;
     let ControllerFrame::Start {
         argv,
         timeout_seconds,
@@ -295,6 +309,7 @@ async fn worker(
     timeout_at(deadline, async {
         let desktop = input.quiet(Desktop::connect(&kind)).await?;
         let outcome = if input.quiet(desktop.signed_in(&argv[0])).await? {
+            state.confirm_agy_signed_in().map_err(|_| ProtocolError)?;
             Outcome::AlreadySignedIn
         } else {
             let mut command = desktop.command(&argv[0]);
@@ -303,19 +318,18 @@ async fn worker(
             sandbox
                 .configure(&mut command)
                 .map_err(|_| BrowserLaunchFailed)?;
-            native(input, out, &kind, mode, &mut command, sandbox).await?;
+            native_with_state(input, out, &kind, mode, &mut command, sandbox, &mut state).await?;
             if kind == CommandKind::AgyLogin && !input.quiet(desktop.signed_in(&argv[0])).await? {
                 return Err(StatusFailed);
             }
             Outcome::SignedIn
         };
-        input
-            .quiet(async {
-                write_frame(out, &WorkerFrame::Done { version, outcome })
-                    .await
-                    .map_err(|_| ProtocolError)
-            })
-            .await
+        let done = WorkerFrame::Done { version, outcome };
+        state.on_worker(&done).map_err(|_| ProtocolError)?;
+        state.finish().map_err(|_| ProtocolError)?;
+        input.check_quiet()?;
+        *done_started = true;
+        write_frame(out, &done).await.map_err(|_| ProtocolError)
     })
     .await
     .map_err(|_| Timeout)?
@@ -381,13 +395,51 @@ impl Captures<'_> {
     }
 }
 
+#[cfg(test)]
 async fn native(
     input: &mut Input,
     out: &mut (impl AsyncWrite + Unpin),
     kind: &CommandKind,
     mode: CaptureMode,
     command: &mut Command,
+    sandbox: OpenerSandbox,
+) -> Attempt<()> {
+    let mut state = ProtocolState::default();
+    state
+        .on_worker(&WorkerFrame::Ready {
+            version: PROTOCOL_VERSION,
+            host: "test".into(),
+            user: "user".into(),
+        })
+        .map_err(|_| ProtocolError)?;
+    let (argv, authorization_origin) = match kind {
+        CommandKind::AgyLogin => (vec!["agy".into(), "login".into()], None),
+        CommandKind::Generic {
+            authorization_origin,
+        } => (
+            vec!["other".into(), "login".into()],
+            Some(authorization_origin.clone()),
+        ),
+    };
+    state
+        .on_controller(&ControllerFrame::Start {
+            version: PROTOCOL_VERSION,
+            argv,
+            timeout_seconds: 60,
+            authorization_origin,
+        })
+        .map_err(|_| ProtocolError)?;
+    native_with_state(input, out, kind, mode, command, sandbox, &mut state).await
+}
+
+async fn native_with_state(
+    input: &mut Input,
+    out: &mut (impl AsyncWrite + Unpin),
+    kind: &CommandKind,
+    mode: CaptureMode,
+    command: &mut Command,
     mut sandbox: OpenerSandbox,
+    state: &mut ProtocolState,
 ) -> Attempt<()> {
     let streams = match mode {
         CaptureMode::OpenerOnly => Stdio::null,
@@ -424,7 +476,7 @@ async fn native(
     tokio::pin!(drain, opener);
     let mut drained = false;
     {
-        let exchange = exchange(input, out, &captures, child);
+        let exchange = exchange(input, out, &captures, child, state);
         tokio::pin!(exchange);
         let mut opened = false;
         loop {
@@ -449,6 +501,7 @@ async fn exchange(
     out: &mut (impl AsyncWrite + Unpin),
     captures: &Captures<'_>,
     child: OwnedChild,
+    state: &mut ProtocolState,
 ) -> Attempt<()> {
     let delivery = async {
         input
@@ -462,10 +515,13 @@ async fn exchange(
             version: PROTOCOL_VERSION,
             url: flow.auth_url.clone(),
         };
+        state.on_worker(&frame).map_err(|_| ProtocolError)?;
         input
             .quiet(async { write_frame(out, &frame).await.map_err(|_| ProtocolError) })
             .await?;
-        let ControllerFrame::Callback { target, .. } = input.frame().await? else {
+        let callback = input.frame().await?;
+        state.on_controller(&callback).map_err(|_| ProtocolError)?;
+        let ControllerFrame::Callback { target, .. } = callback else {
             return Err(ProtocolError);
         };
         // The reactor may not have processed an exit that raced a buffered
