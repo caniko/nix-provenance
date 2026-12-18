@@ -5,6 +5,8 @@ use data_encoding::BASE32_NOPAD;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
 const MAX_RBW_JSON_BYTES: usize = 1024 * 1024;
@@ -15,9 +17,12 @@ pub(super) struct EnrollArgs {
     #[arg(long)]
     pub stdin: bool,
     /// Write the validated canonical document to a private stdout pipe.
-    /// Without --stdin, prompt on the controlling terminal.
+    /// Without --stdin, prompt on the controlling terminal or via --askpass.
     #[arg(long, required = true)]
     pub stdout: bool,
+    /// Absolute path to a Zenity-compatible masked prompt executable.
+    #[arg(long, conflicts_with = "stdin")]
+    pub askpass: Option<PathBuf>,
     /// Explicitly enroll an account without TOTP; the default requires its existing seed.
     #[arg(long)]
     pub password_only: bool,
@@ -48,6 +53,27 @@ fn prompt(label: &str) -> Result<Zeroizing<String>> {
         .map_err(|_| {
             Failure::permanent("Credential enrollment requires an interactive controlling terminal")
         })
+}
+
+fn graphical_prompt(program: &Path, label: &str) -> Result<Zeroizing<String>> {
+    if !program.is_absolute() {
+        return Err(Failure::permanent("Expected an absolute askpass path"));
+    }
+    let output = Command::new(program)
+        .args(["--password", "--timeout=120", "--title", label])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|_| Failure::permanent("Cannot open Proton credential prompt"))?;
+    let mut bytes = Zeroizing::new(output.stdout);
+    if !output.status.success() || bytes.pop() != Some(b'\n') {
+        return Err(Failure::permanent(
+            "Proton credential entry cancelled or failed",
+        ));
+    }
+    let value = std::str::from_utf8(&bytes)
+        .map_err(|_| Failure::permanent("Invalid Proton credential input"))?;
+    Ok(Zeroizing::new(value.to_owned()))
 }
 
 fn write_document(account: &Account) -> Result<()> {
@@ -384,6 +410,10 @@ pub(super) fn run(args: &EnrollArgs) -> Result<()> {
     if args.stdin && args.stdout {
         return pipe_document(args);
     }
+    let prompt = |label| match &args.askpass {
+        Some(program) => graphical_prompt(program, label),
+        None => prompt(label),
+    };
     let username = prompt("Proton account username: ")?;
     let password = prompt("Proton account password: ")?;
     let confirmation = prompt("Repeat password: ")?;

@@ -113,6 +113,48 @@ fn confirmation_failure_leaves_no_document_and_no_echo() {
 }
 
 #[test]
+fn graphical_prompt_confirms_masked_input_and_cancellation_emits_nothing() {
+    let directory = runtime();
+    let program = directory.path().join("askpass");
+    let logind = LogindFixture::new();
+    let run = |cancel: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_proton-vpn-auth"));
+        command
+            .args(["enroll", "--stdout", "--password-only", "--askpass"])
+            .arg(&program);
+        if cancel {
+            command.env("CANCEL_CONFIRMATION", "1");
+        }
+        logind.configure(&mut command);
+        command.output().unwrap()
+    };
+    fs::write(
+        &program,
+        r#"#!/bin/sh
+test "$1" = --password || exit 2
+case "$4" in
+    'Proton account username: ') echo user ;;
+    'Proton account password: ') echo 'fixture secret ' ;;
+    'Repeat password: ') echo 'fixture secret '; test -z "$CANCEL_CONFIRMATION" ;;
+    *) exit 2 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = run(false);
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["username"], "user");
+    assert_eq!(document["password"], "fixture secret ");
+    assert!(document["totpSecret"].is_null());
+    let cancelled = run(true);
+    assert!(!cancelled.status.success());
+    assert!(cancelled.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&cancelled.stderr).contains("fixture secret"));
+}
+
+#[test]
 fn destinations_outside_runtime_and_symlink_escapes_fail_before_prompting() {
     let directory = runtime();
     let outside = runtime();
