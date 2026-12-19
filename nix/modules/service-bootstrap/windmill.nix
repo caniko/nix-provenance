@@ -53,8 +53,8 @@
   variableCredential = ws: path:
     pw.credentialName "windmill-variable:${toString (lib.stringLength ws)}:${ws}:${toString (lib.stringLength path)}:${path}";
   declaredVariables = lib.concatLists (lib.mapAttrsToList (ws: w:
-    lib.mapAttrsToList (path: v: {inherit ws path v;}) w.variables)
-  cfg.workspaces);
+      lib.mapAttrsToList (path: v: {inherit ws path v;}) w.variables)
+    cfg.workspaces);
   variableFiles = map (d: toString d.v.valueFile) declaredVariables;
   variableCredentials = map (d: "${variableCredential d.ws d.path}:${d.v.valueFile}") declaredVariables;
 
@@ -63,32 +63,34 @@
     database = wm.database.name;
     superadmin_credential = superadminCredential;
     disable_default_admin = cfg.disableDefaultAdmin;
-    workspaces = lib.mapAttrs (id: w:
-      {
-        inherit (w) name;
-      }
-      // lib.optionalAttrs (w.scripts != {}) {
-        # A path literal is interpolated, not `toString`'d: the string keeps its
-        # store context, so the file enters the closure and a content change
-        # changes restartTriggers.
-        scripts = lib.mapAttrs (_: s:
-          {
-            inherit (s) language summary;
-            content_file = "${s.contentFile}";
-          }
-          // lib.optionalAttrs (s.tag != null) {inherit (s) tag;})
-        w.scripts;
-      }
-      // lib.optionalAttrs (w.variables != {}) {
-        variables =
-          lib.mapAttrs (path: v: {
-            credential_name = variableCredential id path;
-            is_secret = v.isSecret;
-            inherit (v) description;
-          })
-          w.variables;
-      })
-    cfg.workspaces;
+    workspaces =
+      lib.mapAttrs (id: w:
+        {
+          inherit (w) name;
+        }
+        // lib.optionalAttrs (w.scripts != {}) {
+          # A path literal is interpolated, not `toString`'d: the string keeps its
+          # store context, so the file enters the closure and a content change
+          # changes restartTriggers.
+          scripts =
+            lib.mapAttrs (_: s:
+              {
+                inherit (s) language summary;
+                content_file = "${s.contentFile}";
+              }
+              // lib.optionalAttrs (s.tag != null) {inherit (s) tag;})
+            w.scripts;
+        }
+        // lib.optionalAttrs (w.variables != {}) {
+          variables =
+            lib.mapAttrs (path: v: {
+              credential_name = variableCredential id path;
+              is_secret = v.isSecret;
+              inherit (v) description;
+            })
+            w.variables;
+        })
+      cfg.workspaces;
     users =
       lib.mapAttrs (name: u: {
         inherit (u) email workspaces admin;

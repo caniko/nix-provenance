@@ -71,15 +71,16 @@
 
   stateFile = pkgs.writeText "n8n-provision-state.json" (builtins.toJSON (ownerState
     // {
-      credentials = lib.mapAttrs (name: c:
-        {
-          inherit (c) type data;
-          data_files = lib.mapAttrs (field: _: fieldCredential name field) c.dataFiles;
-        }
-        // lib.optionalAttrs (c.dataFilePrefixes != {}) {
-          data_file_prefixes = c.dataFilePrefixes;
-        })
-      cfg.credentials;
+      credentials =
+        lib.mapAttrs (name: c:
+          {
+            inherit (c) type data;
+            data_files = lib.mapAttrs (field: _: fieldCredential name field) c.dataFiles;
+          }
+          // lib.optionalAttrs (c.dataFilePrefixes != {}) {
+            data_file_prefixes = c.dataFilePrefixes;
+          })
+        cfg.credentials;
     }
     // lib.optionalAttrs (cfg.workflows != {}) {
       # A path literal is interpolated, not `toString`'d: the string keeps its

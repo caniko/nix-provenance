@@ -156,21 +156,21 @@ in {
 
   config = mkIf cfg.enable {
     assertions = lib.concatLists (lib.mapAttrsToList (name: account:
-      [
-        {
-          assertion = !(lib.hasPrefix builtins.storeDir account.tokenFile) && (lib.hasPrefix "/" account.tokenFile || lib.hasPrefix "\${XDG_RUNTIME_DIR}/" account.tokenFile);
-          message = "nix-provenance.github.accounts.${name}.tokenFile must be an absolute runtime path outside the Nix store.";
-        }
-        {
-          assertion = lib.all (other: cfg.accounts ? ${other}) account.after;
-          message = "nix-provenance.github.accounts.${name}.after names an undeclared account.";
-        }
-      ]
-      ++ lib.mapAttrsToList (title: key: {
-        assertion = !key.present || key.key != null;
-        message = "nix-provenance.github.accounts.${name}: key ${title} is present but has no public key.";
-      }) (account.gpgKeys // account.sshKeys))
-    cfg.accounts);
+        [
+          {
+            assertion = !(lib.hasPrefix builtins.storeDir account.tokenFile) && (lib.hasPrefix "/" account.tokenFile || lib.hasPrefix "\${XDG_RUNTIME_DIR}/" account.tokenFile);
+            message = "nix-provenance.github.accounts.${name}.tokenFile must be an absolute runtime path outside the Nix store.";
+          }
+          {
+            assertion = lib.all (other: cfg.accounts ? ${other}) account.after;
+            message = "nix-provenance.github.accounts.${name}.after names an undeclared account.";
+          }
+        ]
+        ++ lib.mapAttrsToList (title: key: {
+          assertion = !key.present || key.key != null;
+          message = "nix-provenance.github.accounts.${name}: key ${title} is present but has no public key.";
+        }) (account.gpgKeys // account.sshKeys))
+      cfg.accounts);
 
     systemd.user.services = lib.mapAttrs' serviceFor cfg.accounts;
     systemd.user.paths = lib.mapAttrs' pathFor cfg.accounts;

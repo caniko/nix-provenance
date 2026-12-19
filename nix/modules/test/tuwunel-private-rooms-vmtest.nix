@@ -19,6 +19,10 @@ pkgs.testers.nixosTest {
         allow_registration = false;
         allow_federation = false;
         trusted_servers = [];
+        rate_limiting.login = {
+          account.burst_count = 0;
+          address.burst_count = 0;
+        };
       };
       provision = {
         enable = true;

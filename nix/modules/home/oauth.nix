@@ -18,9 +18,10 @@
     command = lib.getExe legacy.package;
     configFile = toString legacy.configFile;
   };
-  nativeAccounts = lib.filterAttrs (id: account:
-    builtins.elem id chat.accounts && account.provider == "openai" && account.profile == "opencode")
-  cfg.accounts;
+  nativeAccounts =
+    lib.filterAttrs (id: account:
+      builtins.elem id chat.accounts && account.provider == "openai" && account.profile == "opencode")
+    cfg.accounts;
   command = account: action: "${lib.getExe account.package} --config ${lib.escapeShellArg (toString account.configFile)} ${action} --opencode ${lib.getExe chat.package}";
   syncName = "nix-provenance-opencode-sync";
   sync = pkgs.writeShellApplication {

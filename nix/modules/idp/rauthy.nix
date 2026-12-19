@@ -518,91 +518,92 @@
         user_editable = a.userEditable;
       })
       cfg.userAttributes;
-    users = lib.mapAttrs (name: u:
-      {
-        inherit
-          (u)
-          present
-          language
-          roles
-          groups
-          attributes
-          ;
-        send_password_email = u.sendPasswordEmail;
-      }
-      // optionalAttrs (u.requiredAuthProvider != null) {
-        required_auth_provider = u.requiredAuthProvider;
-      }
-      // optionalAttrs (u.givenName != null || u.clearGivenName) {
-        given_name =
-          if u.clearGivenName
-          then null
-          else u.givenName;
-      }
-      // optionalAttrs (u.familyName != null || u.clearFamilyName) {
-        family_name =
-          if u.clearFamilyName
-          then null
-          else u.familyName;
-      }
-      // optionalAttrs (u.birthdate != null || u.clearBirthdate) {
-        birthdate =
-          if u.clearBirthdate
-          then null
-          else u.birthdate;
-      }
-      // optionalAttrs (u.timezone != null || u.clearTimezone) {
-        timezone =
-          if u.clearTimezone
-          then null
-          else u.timezone;
-      }
-      // optionalAttrs (u.street != null || u.clearStreet) {
-        street =
-          if u.clearStreet
-          then null
-          else u.street;
-      }
-      // optionalAttrs (u.zip != null || u.clearZip) {
-        zip =
-          if u.clearZip
-          then null
-          else u.zip;
-      }
-      // optionalAttrs (u.city != null || u.clearCity) {
-        city =
-          if u.clearCity
-          then null
-          else u.city;
-      }
-      // optionalAttrs (u.country != null || u.clearCountry) {
-        country =
-          if u.clearCountry
-          then null
-          else u.country;
-      }
-      // optionalAttrs (u.phone != null || u.clearPhone) {
-        phone =
-          if u.clearPhone
-          then null
-          else u.phone;
-      }
-      // optionalAttrs (u.userExpires != null) {
-        user_expires = u.userExpires;
-      }
-      // optionalAttrs (u.preferredUsername != null || u.clearPreferredUsername) {
-        preferred_username =
-          if u.clearPreferredUsername
-          then null
-          else u.preferredUsername;
-      }
-      // optionalAttrs (u.passwordEmailRedirectUri != null) {
-        password_email_redirect_uri = u.passwordEmailRedirectUri;
-      }
-      // optionalAttrs (u.initialPasswordFile != null) {
-        initial_password_file = passwords.userPasswordRuntimePath "rauthy-provision" name;
-      })
-    cfg.users;
+    users =
+      lib.mapAttrs (name: u:
+        {
+          inherit
+            (u)
+            present
+            language
+            roles
+            groups
+            attributes
+            ;
+          send_password_email = u.sendPasswordEmail;
+        }
+        // optionalAttrs (u.requiredAuthProvider != null) {
+          required_auth_provider = u.requiredAuthProvider;
+        }
+        // optionalAttrs (u.givenName != null || u.clearGivenName) {
+          given_name =
+            if u.clearGivenName
+            then null
+            else u.givenName;
+        }
+        // optionalAttrs (u.familyName != null || u.clearFamilyName) {
+          family_name =
+            if u.clearFamilyName
+            then null
+            else u.familyName;
+        }
+        // optionalAttrs (u.birthdate != null || u.clearBirthdate) {
+          birthdate =
+            if u.clearBirthdate
+            then null
+            else u.birthdate;
+        }
+        // optionalAttrs (u.timezone != null || u.clearTimezone) {
+          timezone =
+            if u.clearTimezone
+            then null
+            else u.timezone;
+        }
+        // optionalAttrs (u.street != null || u.clearStreet) {
+          street =
+            if u.clearStreet
+            then null
+            else u.street;
+        }
+        // optionalAttrs (u.zip != null || u.clearZip) {
+          zip =
+            if u.clearZip
+            then null
+            else u.zip;
+        }
+        // optionalAttrs (u.city != null || u.clearCity) {
+          city =
+            if u.clearCity
+            then null
+            else u.city;
+        }
+        // optionalAttrs (u.country != null || u.clearCountry) {
+          country =
+            if u.clearCountry
+            then null
+            else u.country;
+        }
+        // optionalAttrs (u.phone != null || u.clearPhone) {
+          phone =
+            if u.clearPhone
+            then null
+            else u.phone;
+        }
+        // optionalAttrs (u.userExpires != null) {
+          user_expires = u.userExpires;
+        }
+        // optionalAttrs (u.preferredUsername != null || u.clearPreferredUsername) {
+          preferred_username =
+            if u.clearPreferredUsername
+            then null
+            else u.preferredUsername;
+        }
+        // optionalAttrs (u.passwordEmailRedirectUri != null) {
+          password_email_redirect_uri = u.passwordEmailRedirectUri;
+        }
+        // optionalAttrs (u.initialPasswordFile != null) {
+          initial_password_file = passwords.userPasswordRuntimePath "rauthy-provision" name;
+        })
+      cfg.users;
     clients =
       lib.mapAttrs (_: c: {
         inherit (c) present confidential scopes;

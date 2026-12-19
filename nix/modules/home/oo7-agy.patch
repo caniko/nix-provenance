@@ -1,15 +1,36 @@
 diff --git a/cli/src/main.rs b/cli/src/main.rs
+index a6afc66..99d7706 100644
 --- a/cli/src/main.rs
 +++ b/cli/src/main.rs
-@@ -245,3 +245,5 @@
+@@ -386,6 +386,8 @@ enum Commands {
+         after_help = format!("The contents of the secret will be asked afterwards or read from stdin.\n\n{H_STYLE}Examples:{H_STYLE:#}\n  {} store 'My Personal Mail' smtp-port=1025 imap-port=143\n  systemd-ask-password -n | {0} store 'My Secret' lang=en", BINARY_NAME)
+     )]
      Store {
 +        #[arg(long, help = "Remove older matches after storing a secret in Secret Service")]
 +        replace_all: bool,
          #[arg(help = "Description for the secret")]
          label: String,
-@@ -332,3 +334,13 @@
+         #[arg(
+@@ -527,7 +529,7 @@ impl Commands {
+         }
+     }
+ 
+-    async fn execute(self) -> Result<(), Error> {
++    async fn execute(self, prefer_collection_path: Option<String>) -> Result<(), Error> {
+         let mut args = self.arguments();
+ 
+         if let Commands::Merge {
+@@ -642,7 +644,22 @@ impl Commands {
+                 return Err(Error::new("A secret requires a keyring."));
+             }
+             _ => {
 -                let collection = if let Some(alias) = &args.collection {
-+                let collection = if let Some(path) = &args.prefer_collection_path {
++                if prefer_collection_path.is_some() && args.collection.is_some() {
++                    return Err(Error::new(
++                        "--prefer-collection-path cannot be used with --collection",
++                    ));
++                }
++                let collection = if let Some(path) = &prefer_collection_path {
 +                    match service
 +                        .collections()
 +                        .await?
@@ -22,15 +43,21 @@ diff --git a/cli/src/main.rs b/cli/src/main.rs
 +                } else if let Some(alias) = &args.collection {
                      service
                          .with_alias(alias)
-@@ -444,2 +456,6 @@
--            Commands::Store { label, attributes } => {
-+            Commands::Store {
+                         .await?
+@@ -768,7 +785,10 @@ impl Commands {
+                 }
+             },
+             Commands::Store {
+-                label, attributes, ..
 +                label,
 +                attributes,
 +                replace_all,
-+            } => {
++                ..
+             } => {
                  let mut stdin = std::io::stdin().lock();
-@@ -458,14 +474,34 @@
+                 let secret: oo7::Secret = if stdin.is_terminal() {
+@@ -790,14 +810,34 @@ impl Commands {
+ 
                  match keyring {
                      Keyring::File(keyring) => {
 +                        if replace_all {
@@ -42,13 +69,13 @@ diff --git a/cli/src/main.rs b/cli/src/main.rs
                      }
                      Keyring::Collection(collection) => {
 -                        collection
+-                            .create_item(&label, &attributes, secret, true, None)
 +                        let old = if replace_all {
 +                            collection.search_items(&attributes).await?
 +                        } else {
 +                            Vec::new()
 +                        };
 +                        let stored = collection
--                            .create_item(&label, &attributes, secret, true, None)
 +                            .create_item(&label, &attributes, secret, !replace_all, None)
                              .await?;
 +                        // Only remove the pre-store matches once the new secret exists.
@@ -66,26 +93,25 @@ diff --git a/cli/src/main.rs b/cli/src/main.rs
                      }
                  }
                  Output::None
-             }
-@@ -575,2 +611,9 @@
-     collection: Option<String>,
+@@ -1052,6 +1092,12 @@ struct Cli {
+         help = "Print debug information during command processing."
+     )]
+     is_verbose: bool,
 +    #[arg(
 +        long,
 +        global = true,
-+        conflicts_with = "collection",
 +        help = "Prefer this collection object path when present, otherwise use the default"
 +    )]
 +    prefer_collection_path: Option<String>,
-     #[arg(
-diff --git a/client/src/secret.rs b/client/src/secret.rs
---- a/client/src/secret.rs
-+++ b/client/src/secret.rs
-@@ -27,5 +27,7 @@
-     {
-         let s = String::deserialize(deserializer)?;
--        Self::from_str(&s).map_err(serde::de::Error::custom)
-+        // go-keyring may attach a MIME charset parameter to text/plain.
-+        let media_type = s.split(';').next().unwrap_or_default().trim();
-+        Self::from_str(media_type).map_err(serde::de::Error::custom)
-     }
  }
+ 
+ #[derive(Args, Clone, Default)]
+@@ -1125,7 +1171,7 @@ async fn main() -> Result<(), Error> {
+         tracing_subscriber::fmt::init();
+     }
+ 
+-    cli.command.execute().await
++    cli.command.execute(cli.prefer_collection_path).await
+ }
+ 
+ // Source <https://github.com/clap-rs/clap/blob/master/examples/typed-derive.rs#L48>

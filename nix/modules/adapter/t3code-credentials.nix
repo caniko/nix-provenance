@@ -79,28 +79,30 @@ in {
           message = "nix-provenance.t3code must bind an existing t3-runner@<user> instance that owns the runner ExecStart.";
         }
         {
-          assertion = lib.all (settings:
-            (settings.claudeTokenFile == null || creds.isLiteralRuntimePath settings.claudeTokenFile)
-            && (settings.openaiConfigFile == null || creds.isPublicManifestPath settings.openaiConfigFile))
-          (builtins.attrValues active);
+          assertion =
+            lib.all (settings:
+              (settings.claudeTokenFile == null || creds.isLiteralRuntimePath settings.claudeTokenFile)
+              && (settings.openaiConfigFile == null || creds.isPublicManifestPath settings.openaiConfigFile))
+            (builtins.attrValues active);
           message = "nix-provenance.t3code sources must be literal paths: Claude tokens are runtime files outside the store; OpenAI manifests are public paths without specifiers.";
         }
       ];
     }
     (lib.mkIf (active != {}) {
-      systemd.services = lib.mapAttrs' (user: settings:
-        lib.nameValuePair "t3-runner@${user}" (creds.mkUnitBinding {
-          inherit services user;
-          credentials = lib.optionalAttrs (settings.claudeTokenFile != null) {
-            claude-oauth = settings.claudeTokenFile;
-          };
-          environment = settingsEnv settings;
-          oauthUnit =
-            if settings.openaiConfigFile != null
-            then oauthName user
-            else null;
-        }))
-      active;
+      systemd.services =
+        lib.mapAttrs' (user: settings:
+          lib.nameValuePair "t3-runner@${user}" (creds.mkUnitBinding {
+            inherit services user;
+            credentials = lib.optionalAttrs (settings.claudeTokenFile != null) {
+              claude-oauth = settings.claudeTokenFile;
+            };
+            environment = settingsEnv settings;
+            oauthUnit =
+              if settings.openaiConfigFile != null
+              then oauthName user
+              else null;
+          }))
+        active;
     })
   ];
 }

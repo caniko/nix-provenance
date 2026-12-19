@@ -29,6 +29,8 @@
     }).config;
   compatibleRpc = pkgs.deltachat-rpc-server.overrideAttrs (_: {version = "2.69.0";});
   compatibleDesktop = pkgs.deltachat-desktop.overrideAttrs (_: {version = "2.69.1";});
+  incompatibleRpc = pkgs.deltachat-rpc-server.overrideAttrs (_: {version = "2.68.0";});
+  incompatibleDesktop = pkgs.deltachat-desktop.overrideAttrs (_: {version = "2.68.0";});
   login = {
     enable = true;
     rpcServerPackage = compatibleRpc;
@@ -73,10 +75,13 @@ in
   assert builtins.hasContext storePath && invalidIdentity storePath;
   assert invalidIdentity (builtins.unsafeDiscardStringContext storePath);
   assert invalidIdentity "/nix/../nix/store/not-an-identity";
-  assert rejected "Delta Chat login requires login.rpcServerPackage" {login = login // {rpcServerPackage = pkgs.deltachat-rpc-server;};};
+  assert rejected "Delta Chat login requires login.rpcServerPackage" {login = login // {rpcServerPackage = incompatibleRpc;};};
   assert rejected "Delta Chat client.package" {
     inherit login;
-    client.enable = true;
+    client = {
+      enable = true;
+      package = incompatibleDesktop;
+    };
   };
   assert builtins.all (entry: entry.assertion) autostart.assertions;
   assert builtins.elem "deltachat-auth.service" autostart.systemd.user.services.deltachat-desktop.Unit.After;

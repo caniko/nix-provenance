@@ -106,37 +106,38 @@
       mobileRedirectUri = cfg.oauth.mobileRedirectUri;
     };
 
-  userManifest = lib.mapAttrs (name: user:
-    {
-      inherit (user) present;
-      delete.force = user.delete.force;
-    }
-    // optionalAttrs (user.email != null) {inherit (user) email;}
-    // optionalAttrs (user.name != null) {inherit (user) name;}
-    // optionalAttrs (user.isAdmin != null) {inherit (user) isAdmin;}
-    // optionalAttrs (user.storageLabel != null || user.clearStorageLabel) {
-      storageLabel =
-        if user.clearStorageLabel
-        then null
-        else user.storageLabel;
-    }
-    // optionalAttrs (user.quotaSizeInBytes != null || user.clearQuota) {
-      quotaSizeInBytes =
-        if user.clearQuota
-        then null
-        else user.quotaSizeInBytes;
-    }
-    // optionalAttrs (user.avatarColor != null || user.clearAvatarColor) {
-      avatarColor =
-        if user.clearAvatarColor
-        then null
-        else user.avatarColor;
-    }
-    // optionalAttrs (user.shouldChangePassword != null) {inherit (user) shouldChangePassword;}
-    // optionalAttrs (user.passwordFile != null) {
-      passwordFile = passwords.userPasswordRuntimePath "immich-provision" name;
-    })
-  cfg.users;
+  userManifest =
+    lib.mapAttrs (name: user:
+      {
+        inherit (user) present;
+        delete.force = user.delete.force;
+      }
+      // optionalAttrs (user.email != null) {inherit (user) email;}
+      // optionalAttrs (user.name != null) {inherit (user) name;}
+      // optionalAttrs (user.isAdmin != null) {inherit (user) isAdmin;}
+      // optionalAttrs (user.storageLabel != null || user.clearStorageLabel) {
+        storageLabel =
+          if user.clearStorageLabel
+          then null
+          else user.storageLabel;
+      }
+      // optionalAttrs (user.quotaSizeInBytes != null || user.clearQuota) {
+        quotaSizeInBytes =
+          if user.clearQuota
+          then null
+          else user.quotaSizeInBytes;
+      }
+      // optionalAttrs (user.avatarColor != null || user.clearAvatarColor) {
+        avatarColor =
+          if user.clearAvatarColor
+          then null
+          else user.avatarColor;
+      }
+      // optionalAttrs (user.shouldChangePassword != null) {inherit (user) shouldChangePassword;}
+      // optionalAttrs (user.passwordFile != null) {
+        passwordFile = passwords.userPasswordRuntimePath "immich-provision" name;
+      })
+    cfg.users;
 
   keysOwnedBy = owner:
     lib.mapAttrs (_: key: {inherit (key) permissions file;})

@@ -88,14 +88,15 @@
     fi
   '';
 
-  keyManifest = lib.mapAttrs (_username: keys:
-    lib.mapAttrs (_title: key: {
-      inherit (key) present;
-      key = key.key;
-      read_only = key.readOnly;
-    })
-    keys)
-  cfg.sshKeys;
+  keyManifest =
+    lib.mapAttrs (_username: keys:
+      lib.mapAttrs (_title: key: {
+        inherit (key) present;
+        key = key.key;
+        read_only = key.readOnly;
+      })
+      keys)
+    cfg.sshKeys;
 
   stateFile = pkgs.writeText "forgejo-provision-state.json" (
     builtins.toJSON {
@@ -312,22 +313,22 @@ in {
         }
       ]
       ++ lib.flatten (lib.mapAttrsToList (_username: keys:
-        lib.mapAttrsToList (_title: entry: [
-          {
-            assertion = entry.key == null || lib.trim entry.key != "";
-            message = "Forgejo SSH-key values must not be empty.";
-          }
-          {
-            assertion = entry.key == null || (!lib.hasInfix "\n" entry.key && !lib.hasInfix "\r" entry.key);
-            message = "Forgejo SSH-key values must be single-line public keys.";
-          }
-          {
-            assertion = !entry.present || entry.key != null;
-            message = "Forgejo SSH keys declared present require a public key.";
-          }
-        ])
-        keys)
-      cfg.sshKeys);
+          lib.mapAttrsToList (_title: entry: [
+            {
+              assertion = entry.key == null || lib.trim entry.key != "";
+              message = "Forgejo SSH-key values must not be empty.";
+            }
+            {
+              assertion = entry.key == null || (!lib.hasInfix "\n" entry.key && !lib.hasInfix "\r" entry.key);
+              message = "Forgejo SSH-key values must be single-line public keys.";
+            }
+            {
+              assertion = !entry.present || entry.key != null;
+              message = "Forgejo SSH keys declared present require a public key.";
+            }
+          ])
+          keys)
+        cfg.sshKeys);
 
     services.forgejo.settings.oauth2_client = {
       ENABLE_AUTO_REGISTRATION = cfg.autoRegister;

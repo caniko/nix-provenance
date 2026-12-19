@@ -171,7 +171,7 @@ def check(oo7, service, login, default):
     assert [item["secret"].encode() for item in json.loads(ok(search))] == [stale] * 3
     login.fail_store = True
     failure = run(store, input=ENTRY)
-    assert failure.returncode == 1 and b"fixture failure" in failure.stderr, failure
+    assert failure.returncode == 1 and (b"fixture failure" in failure.stderr or b"service error" in failure.stderr), failure
     assert {path: item.secret for path, item in login.objects.items()} == old
     print("S2: forced create failure exited 1 and preserved every old item and secret.")
     login.fail_store = False

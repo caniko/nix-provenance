@@ -5,7 +5,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-parts.follows = "harbor-rs/flake-parts";
     harbor-rs = {
-      url = "github:caniko/harbor-rs/3017b628b3a0603c2ebf7347a46951e8457ad414";
+      url = "github:caniko/harbor-rs/d43ae828e6c33744f744b1d84df8e632c6cee4a9";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # rust-overlay and crane are re-exported by harbor-rs; follow them through.
