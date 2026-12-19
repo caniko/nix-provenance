@@ -1010,7 +1010,11 @@ in
     __intentionallyOverridingVersion = true;
   })).patches);
   assert (immichLib.patchPackage ((fakeImmich "3.2.2").overrideAttrs {patches = null;})).patches == [immichLib.provisionTokenPatches.legacy];
-  assert builtins.elem immichLib.provisionTokenPatches.legacy ((immichLib.patchPackage (pkgs.immich.overrideAttrs {patches = null;})).patches);
+  assert builtins.elem (
+    if lib.versionAtLeast pkgs.immich.version "3.3.0"
+    then immichLib.provisionTokenPatches.esm
+    else immichLib.provisionTokenPatches.legacy
+  ) ((immichLib.patchPackage (pkgs.immich.overrideAttrs {patches = null;})).patches);
   # lib.stalwart checks
   assert swlib.credentialPath "internal_oauth_key" == "/run/credentials/stalwart.service/internal_oauth_key";
   assert fails (swlib.credentialPath "../escape");
