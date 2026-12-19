@@ -14,25 +14,25 @@
     exec ${lib.getExe cfg.package} "$@"
   '';
   entries = lib.concatLists (lib.mapAttrsToList (user: value:
-    lib.mapAttrsToList (id: settings: let
-      named = value.enrollments ? ${id};
-      inherit (settings) provider;
-      name = oauthLib.unitName user id;
-      stateDirectory = oauthLib.stateDirectory user id;
-      manifest = oauthLib.mkEnrollmentManifestFile pkgs {
-        host = config.networking.hostName;
-        inherit user provider stateDirectory;
-        inherit (settings) profile account recoveryRecipients;
-        enrollment =
-          if named
-          then id
-          else null;
-      };
-    in {
-      inherit user id provider named settings name manifest stateDirectory;
-    })
-    ((lib.mapAttrs (provider: settings: settings // {inherit provider;}) value.providers) // value.enrollments))
-  cfg.users);
+      lib.mapAttrsToList (id: settings: let
+        named = value.enrollments ? ${id};
+        inherit (settings) provider;
+        name = oauthLib.unitName user id;
+        stateDirectory = oauthLib.stateDirectory user id;
+        manifest = oauthLib.mkEnrollmentManifestFile pkgs {
+          host = config.networking.hostName;
+          inherit user provider stateDirectory;
+          inherit (settings) profile account recoveryRecipients;
+          enrollment =
+            if named
+            then id
+            else null;
+        };
+      in {
+        inherit user id provider named settings name manifest stateDirectory;
+      })
+      ((lib.mapAttrs (provider: settings: settings // {inherit provider;}) value.providers) // value.enrollments))
+    cfg.users);
   unitNames = lib.concatMap (entry: [entry.name "${entry.name}-initialize"]) entries;
   enrollmentOptions = {
     profile = mkOption {
@@ -141,9 +141,10 @@ in {
   config = lib.mkMerge [
     {
       services.provenance.oauth.helperPackage = helper;
-      services.provenance.oauth.manifests = lib.foldl' (result: entry:
-        lib.recursiveUpdate result {${entry.user}.${entry.id} = entry.manifest;}) {}
-      entries;
+      services.provenance.oauth.manifests =
+        lib.foldl' (result: entry:
+          lib.recursiveUpdate result {${entry.user}.${entry.id} = entry.manifest;}) {}
+        entries;
       assertions =
         [
           {
@@ -187,15 +188,15 @@ in {
         ])
         entries);
       systemd.paths = builtins.listToAttrs (map (entry:
-        lib.nameValuePair entry.name {
-          description = "Watch ${entry.user}'s shared ${entry.provider} OAuth enrollment";
-          wantedBy = ["multi-user.target"];
-          pathConfig = {
-            PathChanged = entry.settings.enrollmentFile;
-            Unit = "${entry.name}.service";
-          };
-        })
-      entries);
+          lib.nameValuePair entry.name {
+            description = "Watch ${entry.user}'s shared ${entry.provider} OAuth enrollment";
+            wantedBy = ["multi-user.target"];
+            pathConfig = {
+              PathChanged = entry.settings.enrollmentFile;
+              Unit = "${entry.name}.service";
+            };
+          })
+        entries);
     }
     (lib.optionalAttrs hasHomeManager {
       home-manager.sharedModules = [self.homeModules.oauth];

@@ -138,7 +138,9 @@
     };
   };
 
-  mkEnrollmentOptions = {defaultEnable ? false}: {
+  mkEnrollmentOptions = {
+    defaultEnable ? false,
+  }: {
     enable = lib.mkOption {
       type = lib.types.bool;
       default = defaultEnable;

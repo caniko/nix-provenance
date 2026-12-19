@@ -157,15 +157,16 @@
   enabledListeners =
     lib.filterAttrs (_: listener: listener.enable) cfg.listeners;
 
-  listenerCreateValue = lib.mapAttrs (_: listener:
-    {
-      inherit (listener) name protocol useTls tlsImplicit;
-      bind = lib.genAttrs listener.bind (_: true);
-    }
-    // lib.optionalAttrs (listener.proxyTrustedNetworks != null) {
-      overrideProxyTrustedNetworks = lib.genAttrs listener.proxyTrustedNetworks (_: true);
-    })
-  enabledListeners;
+  listenerCreateValue =
+    lib.mapAttrs (_: listener:
+      {
+        inherit (listener) name protocol useTls tlsImplicit;
+        bind = lib.genAttrs listener.bind (_: true);
+      }
+      // lib.optionalAttrs (listener.proxyTrustedNetworks != null) {
+        overrideProxyTrustedNetworks = lib.genAttrs listener.proxyTrustedNetworks (_: true);
+      })
+    enabledListeners;
 
   listenerOps = lib.optional (listenerCreateValue != {}) {
     "@type" = "upsert";

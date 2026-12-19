@@ -16,13 +16,14 @@
   stateFile = pkgs.writeText "postiz-provision-state.json" (builtins.toJSON {
     inherit (cfg) url database;
     allow_pending = cfg.allowPending;
-    tokens = lib.mapAttrs (_: t:
-      {
-        inherit (t) path owner group mode;
-      }
-      // optionalAttrs (t.organization != null) {inherit (t) organization;}
-      // optionalAttrs (t.ownerEmail != null) {owner_email = t.ownerEmail;})
-    cfg.tokens;
+    tokens =
+      lib.mapAttrs (_: t:
+        {
+          inherit (t) path owner group mode;
+        }
+        // optionalAttrs (t.organization != null) {inherit (t) organization;}
+        // optionalAttrs (t.ownerEmail != null) {owner_email = t.ownerEmail;})
+      cfg.tokens;
     notify_units = cfg.notifyUnits;
   });
 in {

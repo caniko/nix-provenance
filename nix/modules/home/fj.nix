@@ -33,67 +33,69 @@
   enabledTokens =
     (lib.optionalAttrs cfg.applicationToken.enable {default = cfg.applicationToken;})
     // lib.filterAttrs (_: tokenCfg: tokenCfg.enable) cfg.applicationTokens;
-  tokenUnits = lib.mapAttrs' (name: tokenCfg: let
-    unitName =
-      if name == "default"
-      then "nix-provenance-fj-application-token"
-      else "nix-provenance-fj-application-token-${name}";
-    tokenFile = tokenCfg.tokenFile or "";
-    tokenFileShell = let
-      runtimePrefix = "\${XDG_RUNTIME_DIR}";
+  tokenUnits =
+    lib.mapAttrs' (name: tokenCfg: let
+      unitName =
+        if name == "default"
+        then "nix-provenance-fj-application-token"
+        else "nix-provenance-fj-application-token-${name}";
+      tokenFile = tokenCfg.tokenFile or "";
+      tokenFileShell = let
+        runtimePrefix = "\${XDG_RUNTIME_DIR}";
+      in
+        if lib.hasPrefix runtimePrefix tokenFile
+        then "\"$XDG_RUNTIME_DIR\"${lib.escapeShellArg (lib.removePrefix runtimePrefix tokenFile)}"
+        else lib.escapeShellArg tokenFile;
+      script = pkgs.writeShellApplication {
+        name = unitName;
+        runtimeInputs = [pkgs.coreutils pkgs.util-linux];
+        text = ''
+          token_file=${tokenFileShell}
+          test -s "$token_file" || {
+            echo "fj: application token file is missing or empty: $token_file" >&2
+            exit 1
+          }
+
+          exec 9>"''${XDG_RUNTIME_DIR:?}/nix-provenance-fj-auth.lock"
+          flock 9
+
+          ${fjExecutable} -H ${lib.escapeShellArg tokenCfg.host} auth logout ${lib.escapeShellArg tokenCfg.host} || true
+          ${fjExecutable} -H ${lib.escapeShellArg tokenCfg.host} auth add-token < "$token_file"
+        '';
+      };
     in
-      if lib.hasPrefix runtimePrefix tokenFile
-      then "\"$XDG_RUNTIME_DIR\"${lib.escapeShellArg (lib.removePrefix runtimePrefix tokenFile)}"
-      else lib.escapeShellArg tokenFile;
-    script = pkgs.writeShellApplication {
-      name = unitName;
-      runtimeInputs = [pkgs.coreutils pkgs.util-linux];
-      text = ''
-        token_file=${tokenFileShell}
-        test -s "$token_file" || {
-          echo "fj: application token file is missing or empty: $token_file" >&2
-          exit 1
-        }
-
-        exec 9>"''${XDG_RUNTIME_DIR:?}/nix-provenance-fj-auth.lock"
-        flock 9
-
-        ${fjExecutable} -H ${lib.escapeShellArg tokenCfg.host} auth logout ${lib.escapeShellArg tokenCfg.host} || true
-        ${fjExecutable} -H ${lib.escapeShellArg tokenCfg.host} auth add-token < "$token_file"
-      '';
-    };
-  in
-    lib.nameValuePair unitName {
-      Unit = {
-        Description = "Register the ${tokenCfg.host} Forgejo application token with fj";
-        Wants = ["agenix.service"];
-        After = ["agenix.service"];
-      };
-      Service = {
-        Type = "oneshot";
-        ExecStart = lib.getExe script;
-      };
-      Install.WantedBy = ["default.target"];
-    })
-  enabledTokens;
-  tokenPaths = lib.mapAttrs' (name: tokenCfg: let
-    unitName =
-      if name == "default"
-      then "nix-provenance-fj-application-token"
-      else "nix-provenance-fj-application-token-${name}";
-    tokenFile = tokenCfg.tokenFile or "";
-  in
-    lib.nameValuePair unitName {
-      Unit = {
-        Description = "Watch the ${tokenCfg.host} fj application token";
-        # No agenix ordering: path units sit before paths.target, and
-        # agenix.service is after basic.target, so After= here is a cycle
-        # that drops this unit. The triggered service keeps the ordering.
-      };
-      Path.PathChanged = builtins.replaceStrings ["\${XDG_RUNTIME_DIR}"] ["%t"] tokenFile;
-      Install.WantedBy = ["default.target"];
-    })
-  enabledTokens;
+      lib.nameValuePair unitName {
+        Unit = {
+          Description = "Register the ${tokenCfg.host} Forgejo application token with fj";
+          Wants = ["agenix.service"];
+          After = ["agenix.service"];
+        };
+        Service = {
+          Type = "oneshot";
+          ExecStart = lib.getExe script;
+        };
+        Install.WantedBy = ["default.target"];
+      })
+    enabledTokens;
+  tokenPaths =
+    lib.mapAttrs' (name: tokenCfg: let
+      unitName =
+        if name == "default"
+        then "nix-provenance-fj-application-token"
+        else "nix-provenance-fj-application-token-${name}";
+      tokenFile = tokenCfg.tokenFile or "";
+    in
+      lib.nameValuePair unitName {
+        Unit = {
+          Description = "Watch the ${tokenCfg.host} fj application token";
+          # No agenix ordering: path units sit before paths.target, and
+          # agenix.service is after basic.target, so After= here is a cycle
+          # that drops this unit. The triggered service keeps the ordering.
+        };
+        Path.PathChanged = builtins.replaceStrings ["\${XDG_RUNTIME_DIR}"] ["%t"] tokenFile;
+        Install.WantedBy = ["default.target"];
+      })
+    enabledTokens;
   tokenAssertions =
     lib.mapAttrsToList (name: tokenCfg: {
       assertion = tokenCfg.tokenFile != null;

@@ -202,11 +202,12 @@ in rec {
     users,
     group,
   }: let
-    managedUsers = lib.filterAttrs (name: u:
-      if !isKanidmLogin u.credential
-      then throw "adapter.kanidmPersons: user '${name}' must use adapter.kanidmLogin on the kanidm backend (passwordInitByEmail and passwordFromFile are rauthy-only flows)."
-      else u.manageProfile or true)
-    users;
+    managedUsers =
+      lib.filterAttrs (name: u:
+        if !isKanidmLogin u.credential
+        then throw "adapter.kanidmPersons: user '${name}' must use adapter.kanidmLogin on the kanidm backend (passwordInitByEmail and passwordFromFile are rauthy-only flows)."
+        else u.manageProfile or true)
+      users;
   in
     lib.mapAttrs (
       name: u:

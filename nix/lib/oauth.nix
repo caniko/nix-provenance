@@ -550,89 +550,90 @@
       if !(builtins.isList peers)
       then throw "oauth.mkT3EnrollmentManifest: peers must be a list."
       else let
-        built = map (rawPeer: let
-          peer = validateStrictAttrs "peer" ["environmentId" "access" "urls" "owner" "pairingCodeFile" "desktop"] rawPeer;
-          owner =
-            if (peer.owner or null) == null
-            then null
-            else validateStrictAttrs "peer.owner" ["host" "t3" "baseDir"] peer.owner;
-          manual = owner == null;
-          environmentId = validateOptionalField isValidT3EnvironmentId "peer.environmentId must be null or a 1..256 character non-blank literal string without surrounding whitespace, control characters, or Nix string context." (peer.environmentId or null);
-          urls = validateT3PeerUrls (peer.urls or []);
-          pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
-          peerDesktop =
-            if (peer.desktop or null) == null
-            then null
-            else validateStrictAttrs "peer.desktop" ["bearer" "ssh"] peer.desktop;
-          peerBearer =
-            if peerDesktop == null || (peerDesktop.bearer or null) == null
-            then null
-            else validateStrictAttrs "peer.desktop.bearer" ["httpBaseUrl" "wsBaseUrl" "credentialFile"] peerDesktop.bearer;
-          peerSsh =
-            if peerDesktop == null || (peerDesktop.ssh or null) == null
-            then null
-            else validateStrictAttrs "peer.desktop.ssh" ["alias" "hostname" "username" "port" "credentialFile"] peerDesktop.ssh;
-        in
-          if manual && environmentId == null
-          then throw "oauth.mkT3EnrollmentManifest: peers without an owner executor must declare environmentId."
-          else if !manual && pairingCodeFile != null
-          then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with pairingCodeFile."
-          else if peerDesktop != null && desktop == null
-          then throw "oauth.mkT3EnrollmentManifest: manifest desktop command is required when a peer declares desktop routes."
-          else if peerDesktop != null && builtins.seq peerBearer (builtins.seq peerSsh (peerBearer == null && peerSsh == null))
-          then throw "oauth.mkT3EnrollmentManifest: desktop routes must declare a bearer or SSH connection."
-          else {
-            inherit environmentId urls pairingCodeFile;
-            access = validateField isValidT3Access "peer.access must be one of [${lib.concatStringsSep ", " t3AccessValues}] without Nix string context." peer.access;
+        built =
+          map (rawPeer: let
+            peer = validateStrictAttrs "peer" ["environmentId" "access" "urls" "owner" "pairingCodeFile" "desktop"] rawPeer;
             owner =
-              if manual
+              if (peer.owner or null) == null
               then null
-              else {
-                host = validateField isValidT3OwnerHost "owner.host must be a 1..255 character ASCII [A-Za-z0-9._:-] host or SSH alias without leading '-' or Nix string context." owner.host;
-                t3 = validateAbsoluteCommandPath "owner.t3" owner.t3;
-                baseDir = validateRuntimeDirectory "owner.baseDir" owner.baseDir;
-              };
-            desktop =
-              if peerDesktop == null
+              else validateStrictAttrs "peer.owner" ["host" "t3" "baseDir"] peer.owner;
+            manual = owner == null;
+            environmentId = validateOptionalField isValidT3EnvironmentId "peer.environmentId must be null or a 1..256 character non-blank literal string without surrounding whitespace, control characters, or Nix string context." (peer.environmentId or null);
+            urls = validateT3PeerUrls (peer.urls or []);
+            pairingCodeFile = validateOptionalT3PrivateFile "pairingCodeFile" (peer.pairingCodeFile or null);
+            peerDesktop =
+              if (peer.desktop or null) == null
               then null
-              else {
-                bearer =
-                  if peerBearer == null
-                  then null
-                  else let
-                    httpBaseUrl = peerBearer.httpBaseUrl;
-                    wsBaseUrl = peerBearer.wsBaseUrl;
-                    credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peerBearer.credentialFile or null);
-                  in
-                    if !isMatchingT3BearerUrls urls httpBaseUrl wsBaseUrl
-                    then throw "oauth.mkT3EnrollmentManifest: desktop.bearer URLs must be canonical (lowercase host, no leading-zero or default ports, trailing '/'), credential-safe, match ws/wss authority, and match one of peer.urls."
-                    else if manual && credentialFile == null
-                    then throw "oauth.mkT3EnrollmentManifest: manual desktop bearer route requires credentialFile."
-                    else if !manual && credentialFile != null
-                    then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.bearer.credentialFile."
-                    else {
-                      inherit httpBaseUrl wsBaseUrl credentialFile;
-                    };
-                ssh =
-                  if peerSsh == null
-                  then null
-                  else let
-                    credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peerSsh.credentialFile or null);
-                  in
-                    if manual && credentialFile == null
-                    then throw "oauth.mkT3EnrollmentManifest: manual desktop SSH route requires credentialFile."
-                    else if !manual && credentialFile != null
-                    then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.ssh.credentialFile."
-                    else {
-                      alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerSsh.alias;
-                      hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerSsh.hostname;
-                      username = validateOptionalField (v: isValidT3SshField v && v == user) "desktop.ssh.username must be null or match the manifest user without whitespace, control characters, or Nix string context." (peerSsh.username or null);
-                      port = validateOptionalPort "desktop.ssh.port" (peerSsh.port or null);
-                      inherit credentialFile;
-                    };
-              };
-          })
-        peers;
+              else validateStrictAttrs "peer.desktop" ["bearer" "ssh"] peer.desktop;
+            peerBearer =
+              if peerDesktop == null || (peerDesktop.bearer or null) == null
+              then null
+              else validateStrictAttrs "peer.desktop.bearer" ["httpBaseUrl" "wsBaseUrl" "credentialFile"] peerDesktop.bearer;
+            peerSsh =
+              if peerDesktop == null || (peerDesktop.ssh or null) == null
+              then null
+              else validateStrictAttrs "peer.desktop.ssh" ["alias" "hostname" "username" "port" "credentialFile"] peerDesktop.ssh;
+          in
+            if manual && environmentId == null
+            then throw "oauth.mkT3EnrollmentManifest: peers without an owner executor must declare environmentId."
+            else if !manual && pairingCodeFile != null
+            then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with pairingCodeFile."
+            else if peerDesktop != null && desktop == null
+            then throw "oauth.mkT3EnrollmentManifest: manifest desktop command is required when a peer declares desktop routes."
+            else if peerDesktop != null && builtins.seq peerBearer (builtins.seq peerSsh (peerBearer == null && peerSsh == null))
+            then throw "oauth.mkT3EnrollmentManifest: desktop routes must declare a bearer or SSH connection."
+            else {
+              inherit environmentId urls pairingCodeFile;
+              access = validateField isValidT3Access "peer.access must be one of [${lib.concatStringsSep ", " t3AccessValues}] without Nix string context." peer.access;
+              owner =
+                if manual
+                then null
+                else {
+                  host = validateField isValidT3OwnerHost "owner.host must be a 1..255 character ASCII [A-Za-z0-9._:-] host or SSH alias without leading '-' or Nix string context." owner.host;
+                  t3 = validateAbsoluteCommandPath "owner.t3" owner.t3;
+                  baseDir = validateRuntimeDirectory "owner.baseDir" owner.baseDir;
+                };
+              desktop =
+                if peerDesktop == null
+                then null
+                else {
+                  bearer =
+                    if peerBearer == null
+                    then null
+                    else let
+                      httpBaseUrl = peerBearer.httpBaseUrl;
+                      wsBaseUrl = peerBearer.wsBaseUrl;
+                      credentialFile = validateOptionalT3PrivateFile "desktop.bearer.credentialFile" (peerBearer.credentialFile or null);
+                    in
+                      if !isMatchingT3BearerUrls urls httpBaseUrl wsBaseUrl
+                      then throw "oauth.mkT3EnrollmentManifest: desktop.bearer URLs must be canonical (lowercase host, no leading-zero or default ports, trailing '/'), credential-safe, match ws/wss authority, and match one of peer.urls."
+                      else if manual && credentialFile == null
+                      then throw "oauth.mkT3EnrollmentManifest: manual desktop bearer route requires credentialFile."
+                      else if !manual && credentialFile != null
+                      then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.bearer.credentialFile."
+                      else {
+                        inherit httpBaseUrl wsBaseUrl credentialFile;
+                      };
+                  ssh =
+                    if peerSsh == null
+                    then null
+                    else let
+                      credentialFile = validateOptionalT3PrivateFile "desktop.ssh.credentialFile" (peerSsh.credentialFile or null);
+                    in
+                      if manual && credentialFile == null
+                      then throw "oauth.mkT3EnrollmentManifest: manual desktop SSH route requires credentialFile."
+                      else if !manual && credentialFile != null
+                      then throw "oauth.mkT3EnrollmentManifest: cannot combine an owner executor with desktop.ssh.credentialFile."
+                      else {
+                        alias = validateField isValidT3SshField "desktop.ssh.alias must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerSsh.alias;
+                        hostname = validateField isValidT3SshField "desktop.ssh.hostname must be a 1..255 character literal string without whitespace, control characters, or Nix string context." peerSsh.hostname;
+                        username = validateOptionalField (v: isValidT3SshField v && v == user) "desktop.ssh.username must be null or match the manifest user without whitespace, control characters, or Nix string context." (peerSsh.username or null);
+                        port = validateOptionalPort "desktop.ssh.port" (peerSsh.port or null);
+                        inherit credentialFile;
+                      };
+                };
+            })
+          peers;
         envIds = builtins.filter (id: id != null) (map (p: p.environmentId) built);
         allOrigins = lib.concatMap (p: map canonicalT3HttpOrigin p.urls) built;
       in

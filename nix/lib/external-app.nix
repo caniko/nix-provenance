@@ -107,10 +107,10 @@
     groupNames = lib.unique ([accessGroup] ++ adapter.rauthyGroupsOf users);
     unmanagedMembersFor = group:
       lib.attrNames (lib.filterAttrs (_: u:
-        !(u.manageProfile or true)
-        && (u.present or true)
-        && builtins.elem group ([accessGroup] ++ (u.groups or [])))
-      users);
+          !(u.manageProfile or true)
+          && (u.present or true)
+          && builtins.elem group ([accessGroup] ++ (u.groups or [])))
+        users);
   in {
     systems.oauth2.${name} = mkKanidmClient name app;
     persons = adapter.kanidmPersons {
