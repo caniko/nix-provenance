@@ -20,6 +20,7 @@ nix_builds = [
   ".#checks.x86_64-linux.rbw-test",
   ".#checks.x86_64-linux.rbw-clippy",
   ".#checks.x86_64-linux.rbw-home-module-eval",
+  ".#checks.x86_64-linux.fractal-home-eval.client",
   ".#checks.x86_64-linux.stalwart016-proxy-eval",
   ".#nixosTests.x86_64-linux.stalwart016-vmtest",
   ".#nixosTests.x86_64-linux.stalwart016-proxy-vmtest",
@@ -68,6 +69,9 @@ clients = [
   ".#checks.x86_64-linux.rbw-test",
   ".#checks.x86_64-linux.rbw-clippy",
   ".#checks.x86_64-linux.rbw-home-module-eval",
+]
+fractal = [
+  ".#checks.x86_64-linux.fractal-home-eval.client",
 ]
 stalwart = [
   ".#checks.x86_64-linux.stalwart016-proxy-eval",
