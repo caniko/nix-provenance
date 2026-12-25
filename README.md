@@ -108,6 +108,11 @@ taxonomy and checklist.
   non-secret workload-token contracts)
 - `homeModules.fj` — installs nixpkgs' `forgejo-cli` plus its validated Nushell
   completion and provides `nix-provenance.fj.enable`.
+- `homeModules.fractal` adds named homeservers to Fractal’s login screen.
+  Set `nix-provenance.fractal.enable = true` and, for example,
+  `nix-provenance.fractal.homeservers.Element = "matrix.org"`. Choose a
+  server to start discovery, or type another domain. Sign in and verify
+  each device in Fractal. Home Manager never copies a session or its keys.
 - `homeModules.github` — per-account user units that reconcile a GitHub
   account's public keys, collaborator invitations, and invitation acceptance.
   See the [GitHub accounts guide](docs/src/guides/github-accounts.md).

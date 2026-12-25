@@ -1,0 +1,80 @@
+--- a/src/login/homeserver_page.blp
++++ b/src/login/homeserver_page.blp
+@@ -60,6 +60,14 @@
+               accessible-role: presentation;
+             }
+
++            Gtk.ListBox presets {
++              visible: false;
++              selection-mode: none;
++              styles [
++                "boxed-list",
++              ]
++            }
++
+             Gtk.Box {
+               orientation: vertical;
+               spacing: 6;
+--- a/src/login/homeserver_page.rs
++++ b/src/login/homeserver_page.rs
+@@ -26,6 +26,8 @@
+     #[properties(wrapper_type = super::LoginHomeserverPage)]
+     pub struct LoginHomeserverPage {
+         #[template_child]
++        presets: TemplateChild<gtk::ListBox>,
++        #[template_child]
+         homeserver_entry: TemplateChild<adw::EntryRow>,
+         #[template_child]
+         homeserver_help: TemplateChild<gtk::Label>,
+@@ -57,5 +59,50 @@
+     #[glib::derived_properties]
+-    impl ObjectImpl for LoginHomeserverPage {}
++    impl ObjectImpl for LoginHomeserverPage {
++        fn constructed(&self) {
++            self.parent_constructed();
++
++            let path = glib::user_config_dir().join("fractal/homeservers.json");
++            let data = match std::fs::read(path) {
++                Ok(data) => data,
++                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
++                Err(e) => {
++                    warn!("Could not read homeserver choices: {e}");
++                    return;
++                }
++            };
++            let Ok(servers) =
++                serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&data)
++            else {
++                warn!("Invalid homeserver choices");
++                return;
++            };
++
++            for (name, domain) in servers {
++                let row = adw::ActionRow::builder()
++                    .use_markup(false)
++                    .title(name)
++                    .subtitle(domain.as_str())
++                    .activatable(true)
++                    .build();
++                row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
++                row.connect_activated(clone!(
++                    #[weak(rename_to = imp)]
++                    self,
++                    move |_| {
++                        let Some(login) = imp.login.obj() else { return };
++                        if login.autodiscovery() {
++                            imp.homeserver_entry.set_text(&domain);
++                        } else {
++                            imp.homeserver_entry.set_text(&format!("https://{domain}"));
++                        }
++                        imp.homeserver_entry.emit_by_name::<()>("entry-activated", &[]);
++                    }
++                ));
++                self.presets.append(&row);
++            }
++            self.presets.set_visible(self.presets.first_child().is_some());
++        }
++    }
+
+     impl WidgetImpl for LoginHomeserverPage {
+         fn grab_focus(&self) -> bool {
