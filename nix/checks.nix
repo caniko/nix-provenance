@@ -206,6 +206,7 @@ in
       assert !sieveRejected noPlugin && noDerivedSieve noPlugin;
         alpsEval.config.system.build.alpsEval;
     deltachat-home-eval = import ./modules/test/deltachat-home-eval.nix {inherit pkgs self;};
+    fractal-home-eval = import ./modules/test/fractal-home-eval.nix {inherit pkgs self;};
   }
   // {
     # Build all crates.

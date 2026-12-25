@@ -183,6 +183,8 @@ path = [
   "nix/packages.nix",
   "nix/checks.nix",
   "nix/modules/config-only/.gitkeep",
+  "nix/modules/home/fractal.nix",
+  "nix/modules/test/fractal-home-eval.nix",
   "nix/modules/ldap/.gitkeep",
   "crates/provenance-core/**",
   "docs/book.toml",

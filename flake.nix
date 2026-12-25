@@ -276,6 +276,7 @@
           rbw = import ./nix/modules/home/rbw.nix {inherit self;};
           proton-vpn = import ./nix/modules/home/proton-vpn.nix {inherit self;};
           deltachat = import ./nix/modules/home/deltachat.nix {inherit self;};
+          fractal = import ./nix/modules/home/fractal.nix;
           oauth = {
             key = "nix-provenance#homeModules.oauth";
             imports = [(import ./nix/modules/home/oauth.nix {inherit self;})];

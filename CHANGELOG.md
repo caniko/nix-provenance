@@ -14,6 +14,8 @@
 
 ### Added
 
+- `homeModules.fractal` lets users choose a configured Matrix homeserver
+  when signing in or adding an account. Manual entry remains available.
 - `openai/opencode` enrolls and checkpoints a named native ChatGPT login
   without refreshing it or using an adapter. Home Manager enables hourly
   backups and live switching through OpenCode's native auth commands.
